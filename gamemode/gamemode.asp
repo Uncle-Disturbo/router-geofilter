@@ -166,7 +166,7 @@ table.gm-t td, table.gm-t th { text-align: center; padding: 4px; }
 <script>
 var custom_settings = <% get_custom_settings(); %>;
 var GM_URL = "/user/gamemode/status.js";
-var GM_FLOW_ROWS = 5;	/* righe visibili nella tabella delle partite */
+var GM_FLOW_ROWS = 5;	/* righe visibili nelle tabelle partite e dispositivi */
 /* lingua: italiano se il router e' in italiano, inglese per tutte le altre lingue */
 var GM_EN = "<% nvram_get("preferred_lang"); %>" !== "IT";
 function L(it, en) { return GM_EN ? en : it; }
@@ -288,7 +288,7 @@ function loadStatus() {
 }
 document.addEventListener("visibilitychange", function () { if (!document.hidden && !pollT) loadStatus(); });
 var resizeT = 0;
-window.addEventListener("resize", function () { clearTimeout(resizeT); resizeT = setTimeout(flowsHeight, 200); });
+window.addEventListener("resize", function () { clearTimeout(resizeT); resizeT = setTimeout(function () { flowsHeight(); devsHeight(); }, 200); });
 
 /* ------------------------------------------------------------------
    Stato
@@ -341,6 +341,7 @@ function render(s) {
 	renderFlows(s);
 	renderClasses(s);
 	renderDevices(s.devices);
+	devsHeight();
 	renderProfilePorts(s.profiles);
 	st = s;
 }
@@ -362,8 +363,10 @@ function renderFlows(s) {
 }
 
 /* altezza fissa: intestazione + GM_FLOW_ROWS righe, le altre con lo scorrimento */
-function flowsHeight() {
-	var w = el("gm_flows_wrap"), r = el("gm_flows").rows;
+function flowsHeight() { fixHeight("gm_flows_wrap", "gm_flows"); }
+function devsHeight() { fixHeight("gm_devs_wrap", "gm_devs"); }
+function fixHeight(wrap, body) {
+	var w = el(wrap), r = el(body).rows;
 	if (!w || !r) return;
 	if (r.length <= GM_FLOW_ROWS) { w.style.maxHeight = "none"; return; }
 	/* offsetTop 0 = pagina non ancora disegnata: resta l'altezza di prima (o quella del CSS) */
@@ -421,6 +424,7 @@ function renderDevices(dhcp) {
 			"<option value='lo'" + (p === "lo" ? " selected" : "") + ">" + GM_CLASSES[3].n + "</option></select></td></tr>";
 	});
 	el("gm_devs").innerHTML = h || "<tr><td colspan='4' class='gm-empty'>" + L("Nessun dispositivo nella tabella DHCP.", "No devices in the DHCP table.") + "</td></tr>";
+	devsHeight();
 }
 
 function renderProfilePorts(prof) {
@@ -633,10 +637,12 @@ Il router limita la linea poco sotto la sua velocit&agrave;: cos&igrave; la coda
 </table>
 
 <div class="gm-h" data-t="h_devs">Dispositivi</div>
+<div id="gm_devs_wrap" class="gm-scroll">
 <table width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable_table gm-t">
-<tr data-t="th_devs"><th style="text-align:left">Nome</th><th>IP</th><th>Da gioco</th><th>Priorit&agrave; del resto del traffico</th></tr>
+<thead><tr data-t="th_devs"><th style="text-align:left">Nome</th><th>IP</th><th>Da gioco</th><th>Priorit&agrave; del resto del traffico</th></tr></thead>
 <tbody id="gm_devs"><tr><td colspan="4" class="gm-empty">Caricamento&hellip;</td></tr></tbody>
 </table>
+</div>
 <div class="gm-legend" data-t="lg_devs"><b>Da gioco</b>: solo questi dispositivi vengono controllati per le partite (nessuno spuntato = tutti).
 <b>Priorit&agrave;</b>: Alta per chi non deve rallentare (es. PC in smart working), Bassa per chi scarica tanto. La partita ha comunque la precedenza su tutto.
 Per avere un IP fisso, assegnalo in <i>LAN &gt; DHCP Server</i>.</div>

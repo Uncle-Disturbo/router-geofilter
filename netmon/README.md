@@ -14,7 +14,10 @@ It tells you **when** ping rises, **by how much**, **why** and **who** in the ho
   When there is no match it shows the **last server played**, with its live ping (or its hop's),
   city and when the match was.
   **Click the tile** to open a traceroute to the server: the hops appear one at a time, with
-  their ping and, when Geo-Filter knows it, their city.
+  their ping, location, network and AS number (from ip-api.com, cached for a day), and the
+  server's own location and network in the title. Geo-IP databases often place backbone routers
+  where their network is registered (for example New York for Microsoft): when a location is
+  impossible with the hop's ping (fibre covers about 100 km per ms of round trip) it is marked `?`.
 
   ![Traceroute to the game server](../docs/screenshots/netmon-trace.png)
 - **Chart of the last 5 minutes**: the three ping lines and the bandwidth, lost packets
@@ -97,7 +100,8 @@ if you know it, the **line speed**, then click **Apply**.
   public hop) are never used. A new hop is searched after 5 lost probes in a row or after a day;
   if no hop answers, the latency is "not measured" (not "lost") and the search is retried
   after 10 minutes.
-- The traceroute stops after 20 hops (about 20 s at most). Servers that block ping usually do
+- The traceroute stops after 20 hops (about 20 s at most), or after 5 hops in a row without an
+  answer; consecutive silent hops are shown as one row. Servers that block ping usually do
   not answer it either: the last visible hop is the closest point that can be measured.
 - Per-device traffic comes from the connection counters: with hardware acceleration on it can
   be updated late. Download and upload totals (WAN interface) are always reliable.

@@ -9,7 +9,7 @@
 #                  status | check | remount | clear
 # =====================================================================
 
-VERSION="1.4.3"
+VERSION="1.4.4"
 # NM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${NM_ADDON:-/jffs/addons/netmon}"
 SCRIPT_PATH="$ADDON_DIR/netmon.sh"
@@ -45,6 +45,7 @@ SAT_PCT=60              # % della linea oltre cui un lag e' "linea satura" (buff
 BAD_N=3                 # ping alti consecutivi che aprono un evento di lag
 GOOD_N=5                # ping normali consecutivi che lo chiudono
 HOP_FAILS=20            # misure di fila senza risposta dal salto prima di cercarne un altro
+TRACE_GAP=5             # traceroute della pagina: salti muti di fila prima di fermarsi
                         # (i router di dorsale limitano le risposte: ~1 su 2 va a vuoto)
 LT_IDLE=30              # s tra i ping all'ultimo server quando non c'e' una partita
 
@@ -491,12 +492,59 @@ hop_read() {
 	HOP=""; hop_forget "$1"
 }
 
+# vero se $1 e' un IPv4 pubblico (non reti private, CGNAT, loopback, link-local)
+is_public() {
+	case "$1" in
+		0.*|10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 1 ;;
+		100.*) case "${1#100.}" in 6[4-9].*|[7-9][0-9].*|1[01][0-9].*|12[0-7].*) return 1 ;; esac ;;
+	esac
+	return 0
+}
+
+# Posizione e rete di un IP pubblico per il traceroute (ip-api.com, in
+# background). In info.<ip> il frammento JSON ["Citta', CC","rete","ASn",lat,lon];
+# vuoto finche' la ricerca e' in corso o se e' fallita (si riprova dopo 10 minuti).
+ip_info() {
+	_f="$TMP_DIR/info.$1"
+	[ -f "$_f" ] && return 0
+	is_public "$1" || return 0
+	: > "$_f"
+	(
+		curl -s -m 5 "http://ip-api.com/line/$1?fields=status,countryCode,city,lat,lon,isp,org,as" 2>/dev/null | awk '
+			function s(x) { gsub(/[^A-Za-z0-9 .,()&+_-]/, "", x); return x }
+			function n(x) { return x ~ /^-?[0-9]+(\.[0-9]+)?$/ ? x : "null" }
+			NR == 1 { if ($0 != "success") exit; ok = 1 }
+			NR == 2 { cc = $0 } NR == 3 { c = $0 } NR == 4 { la = $0 } NR == 5 { lo = $0 }
+			NR == 6 { isp = $0 } NR == 7 { org = $0 } NR == 8 { as = $0 }
+			END {
+				if (!ok) exit
+				cc = s(cc); c = s(c); d = s(org != "" ? org : isp); sub(/ .*/, "", as)
+				printf "[\"%s\",\"%s\",\"%s\",%s,%s]\n", (c != "" ? c ", " cc : cc), d, s(as), n(la), n(lo)
+			}' > "$_f.new"
+		mv -f "$_f.new" "$_f"
+	) &
+}
+
 # Traceroute verso un server, chiesto dalla pagina (clic sul riquadro "Server
 # partita") con l'evento restart_netmontrace_<ip>: l'IP arriva nel nome
 # dell'evento, cosi' la richiesta non riscrive le impostazioni degli addon.
 # Scrive trace.js un salto alla volta.
+# $1 = finito (true/false). Salti da _raw ("n/ip/rtt", "-" se assente), con la
+# posizione da info.<ip> quando c'e'. _pend=1 se una ricerca e' ancora in corso.
 trace_js() {
-	printf 'var nm_trace={"ip":"%s","time":%s,"done":%s,"hops":[%s]};\n' "$_ip" "$_t" "$1" "$2" > "$_out.tmp"
+	_pend=0; _hops=""
+	for _x in $_raw; do
+		_tn="${_x%%/*}"; _x="${_x#*/}"; _th="${_x%/*}"; _tr="${_x#*/}"
+		[ "$_tr" = "-" ] && _tr=null
+		if [ "$_th" = "-" ]; then _hops="$_hops${_hops:+,}[$_tn,null,null,null]"; continue; fi
+		_i=null
+		if [ -s "$TMP_DIR/info.$_th" ]; then read -r _i < "$TMP_DIR/info.$_th"
+		elif [ -f "$TMP_DIR/info.$_th" ]; then _pend=1
+		fi
+		_hops="$_hops${_hops:+,}[$_tn,\"$_th\",$_tr,$_i]"
+	done
+	_d=null; [ -s "$TMP_DIR/info.$_ip" ] && read -r _d < "$TMP_DIR/info.$_ip"
+	printf 'var nm_trace={"ip":"%s","time":%s,"done":%s,"info":%s,"hops":[%s]};\n' "$_ip" "$_t" "$1" "$_d" "$_hops" > "$_out.tmp"
 	mv -f "$_out.tmp" "$_out"
 }
 do_trace() {
@@ -510,26 +558,32 @@ do_trace() {
 		[ "$_w" -ge 30 ] && return 0
 		sleep 1; _w=$((_w + 1))
 	done
-	_t="$(date +%s)"; _out="$WEB_DIR/trace.js"
-	trace_js false ""
+	_t="$(date +%s)"; _out="$WEB_DIR/trace.js"; _raw=""
+	ip_info "$_ip"
+	trace_js false
 	# -w 1 -m 20: al massimo ~20 s anche se il server non risponde mai.
-	# La scrittura finale sta nella stessa subshell del ciclo, dove c'e' _hops
+	# La scrittura finale sta nella stessa subshell del ciclo, dove c'e' _raw
+	# Dopo TRACE_GAP salti muti di fila ci si ferma: i datacenter (es. Azure)
+	# scartano il traceroute e le righe successive sarebbero tutte "* * *".
 	traceroute -n -w 1 -q 1 -m 20 "$_ip" 2>/dev/null | {
-		_hops=""
+		_gap=0
 		while read -r _n _h _r _rest; do
 			case "$_n" in ''|*[!0-9]*) continue ;; esac
-			case "$_r" in [0-9]*) ;; *) _r="" ;; esac
-			case "$_h" in
-				*.*.*.*)
-					_c=""
-					[ -s "$GF_GEO" ] && _c="$(awk -v ip="$_h" "$AWK_JSON"'$1 == ip && $5 != "?" { print place($5 "," $4); exit }' "$GF_GEO")"
-					_hops="$_hops${_hops:+,}[$_n,\"$_h\",${_r:-null},${_c:-null}]" ;;
-				*)  _hops="$_hops${_hops:+,}[$_n,null,null,null]" ;;
-			esac
-			trace_js false "$_hops"
+			case "$_r" in [0-9]*) ;; *) _r="-" ;; esac
+			if is_ip "$_h"; then ip_info "$_h"; _gap=0; else _h="-"; _r="-"; _gap=$((_gap + 1)); fi
+			_raw="$_raw $_n/$_h/$_r"
+			trace_js false
 			[ "$_h" = "$_ip" ] && break
+			[ "$_gap" -ge "$TRACE_GAP" ] && break
 		done
-		trace_js true "$_hops"
+		# le ultime posizioni (al massimo 6 s: curl ha -m 5)
+		_w=0
+		while [ "$_w" -lt 6 ]; do
+			trace_js false
+			[ "$_pend" = "1" ] || break
+			sleep 1; _w=$((_w + 1))
+		done
+		trace_js true
 	}
 	rmdir "$TMP_DIR/trace.lock"
 }
@@ -898,10 +952,10 @@ cycle() {
 		trim_file "$SAMPLES" "$KEEP_SAMPLES"
 		# citta' e salti: si ricercano dopo un giorno (il percorso puo' cambiare);
 		# una ricerca senza esito (salto "-", file vuoto) dopo 10 minuti
-		for _f in "$TMP_DIR"/city.* "$TMP_DIR"/hop.*; do
+		for _f in "$TMP_DIR"/city.* "$TMP_DIR"/hop.* "$TMP_DIR"/info.*; do
 			[ -f "$_f" ] || continue
 			_x=""; [ -s "$_f" ] && read -r _x < "$_f"
-			case "$_f:$_x" in */hop.*:|*/hop.*:-|*/city.*:) expire "$_f" 600 ;; *) expire "$_f" 86400 ;; esac
+			case "$_f:$_x" in */hop.*:|*/hop.*:-|*/city.*:|*/info.*:) expire "$_f" 600 ;; *) expire "$_f" 86400 ;; esac
 		done
 	fi
 }

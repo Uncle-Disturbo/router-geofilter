@@ -36,6 +36,7 @@
 .gf-btn { height: 22px; padding: 0 9px; font: 600 11px inherit; font-family: inherit; cursor: pointer; border-radius: 11px; border: 1px solid var(--ctl); background: var(--surface); color: var(--ink-2); }
 .gf-btn:hover { background: var(--ctl-on); color: #fff; }
 .gf-btn-allow { border-color: var(--ok); color: var(--ok); } .gf-btn-deny { border-color: var(--bad); color: var(--bad); }
+.gf-devices { position: relative; overflow-y: auto; }
 .gf-devices label { display: inline-block; min-width: 220px; margin: 2px 6px 2px 0; color: #FFF; }
 .gf-note { color: #FFCC00; font-size: 12px; }
 .leaflet-popup-content { font-size: 12px; color: #222; }
@@ -375,6 +376,7 @@ function render(st) {
 	document.getElementById("gf_daemon").innerHTML = daemon + " &nbsp;<span class='gf-stat'>" + T("Host bloccati: ", "Blocked hosts: ") +
 		st.blocked + "</span> &nbsp;<span class='gf-stat'>v" + esc(st.ver) + "</span>";
 	renderDevices(st.devices || []);
+	devsHeight();
 	renderHosts(st);
 }
 
@@ -562,7 +564,19 @@ function renderDevices(list) {
 			(cfg.devices.indexOf(ip) >= 0 ? " checked" : "") + " onchange='gfDevChange()'> " +
 			esc(d.name === "*" ? T("Sconosciuto", "Unknown") : d.name) + " <span style='color:var(--muted)'>" + esc(ip) + "</span></label>";
 	}).join("");
+	devsHeight();
 }
+
+/* elenco dispositivi alto al massimo GF_DEV_LINES righe, le altre con lo scorrimento */
+var GF_DEV_LINES = 5;
+function devsHeight() {
+	var w = document.getElementById("gf_devices"), c = w.children, tops = [];
+	for (var i = 0; i < c.length; i++) if (tops.indexOf(c[i].offsetTop) < 0) tops.push(c[i].offsetTop);
+	/* offsetTop tutti 0 = pagina non ancora disegnata: una sola riga, nessun limite */
+	w.style.maxHeight = tops.length > GF_DEV_LINES ? tops[GF_DEV_LINES] + "px" : "none";
+}
+var gfResizeT = 0;
+window.addEventListener("resize", function () { clearTimeout(gfResizeT); gfResizeT = setTimeout(devsHeight, 200); });
 
 function gfDevChange() {
 	cfg.devices = [];

@@ -57,7 +57,7 @@ table.nm-t td, table.nm-t th { text-align: center; padding: 4px; }
 .nm-trc { float: right; font-size: 10px; text-transform: none; letter-spacing: 0; color: #00e1ff; }
 .nm-modal { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(0,0,0,.55); z-index: 9999;
   display: flex; align-items: flex-start; justify-content: center; padding-top: 80px; }
-.nm-modal-box { background: #2b373b; border: 1px solid #6b8fa3; border-radius: 10px; padding: 6px 16px 14px; width: 560px;
+.nm-modal-box { background: #2b373b; border: 1px solid #6b8fa3; border-radius: 10px; padding: 6px 16px 14px; width: 640px;
   max-width: calc(100vw - 32px); max-height: calc(100vh - 120px); overflow: auto; color: #FFF; }
 .nm-modal-box tr.nm-last td { color: #2ecc71; font-weight: bold; }
 .nm-spin { display: inline-block; width: 10px; height: 10px; border: 2px solid #00e1ff; border-right-color: transparent;
@@ -216,7 +216,7 @@ var NM_EN = {
 	s_ivl: "Ping interval", s_ivl_h: "How often to ping the gateway, the Internet and the game server. Longer intervals send less " +
 		"traffic but react later: a lag event opens after 3 high pings.",
 	iv1: "every second", iv5: "every 5 seconds", iv30: "every 30 seconds", iv60: "every minute", iv120: "every 2 minutes",
-	tr_title: "Route to", tr_close: "Close",
+	tr_title: "Route to", tr_close: "Close", tr_hop: "IP &middot; location &middot; network",
 	s_speed: "Line speed", s_speed_h: "0 = estimated from the peak seen in the last 24 hours. Used to tell when the line is saturated.",
 	b_apply: "Apply", b_csv: "Download 24h CSV", b_csv1: "Download 1h CSV", tt_csv1: "Last hour, one row per second", b_clear: "Clear history",
 	note: "The router pings the gateway, the Internet and the game server at the chosen interval. Many game servers do not answer ping: " +
@@ -559,20 +559,58 @@ function pollTrace(req) {
 	}
 	poll();
 }
+/* Posizione e rete di un salto: info = ["Citta', CC", "rete", "ASn", lat, lon]
+   (ip-api.com). I database geo-IP danno spesso ai router di dorsale la sede
+   registrata della rete (es. New York per Microsoft): se la distanza dal primo
+   salto pubblico (il provider, ref) e' impossibile col ping (la luce in fibra
+   fa ~100 km per ms di andata e ritorno) la posizione e' segnata con "?". */
+function isPrivate(ip) { return /^(10|127|0)\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip); }
+function km(a, b) {
+	var r = Math.PI / 180, x = Math.sin((b[3] - a[3]) * r / 2), y = Math.sin((b[4] - a[4]) * r / 2);
+	var h = x * x + Math.cos(a[3] * r) * Math.cos(b[3] * r) * y * y;
+	return 12742 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+function hopInfo(ip, info, rtt, ref) {
+	if (!ip) return "";
+	if (isPrivate(ip)) return sub(LT("rete privata (router o modem del provider)", "private network (provider's router or modem)"));
+	if (!info || typeof info === "string") return info ? sub(info) : "";
+	var where = info[0], far = ref && ref !== info && info[3] !== null && ref[3] !== null && rtt !== null && rtt >= 0 && km(ref, info) > rtt * 100 + 500;
+	if (far) where = "<span title='" + LT("Posizione del database geo-IP impossibile con questo ping: &egrave; la sede registrata della rete, non quella del router.",
+		"Geo-IP location impossible with this ping: it is where the network is registered, not where the router is.") + "'>" + esc(where) + " ?</span>";
+	else where = esc(where);
+	var net = [info[1], info[2]].filter(function (x) { return x; }).map(esc).join(" &middot; ");
+	return "<br><span style='color:var(--muted);font-size:11px'>" + [where, net].filter(function (x) { return x; }).join(" &middot; ") + "</span>";
+}
 function showTrace(ip, t, timedOut) {
 	el("nm_trace").style.display = "";
-	el("nm_trace_ip").innerHTML = esc(ip);
-	var rows = t && t.hops.length ? t.hops.map(function (h) {
-		var last = h[1] === ip;
-		return "<tr" + (last ? " class='nm-last'" : "") + "><td>" + h[0] + "</td><td style='text-align:left'>" + (h[1] ? esc(h[1]) : "* * *") +
-			(h[3] ? sub(h[3]) : "") + "</td><td>" + ms(h[2]) + "</td></tr>";
-	}).join("") : "";
+	var di = t && t.ip === ip && t.info;
+	el("nm_trace_ip").innerHTML = esc(ip) + (di ? " <span style='text-transform:none;letter-spacing:0;color:var(--muted)'>&middot; " +
+		[di[0], di[1]].filter(function (x) { return x; }).map(esc).join(" &middot; ") + "</span>" : "");
+	var ref = null;
+	if (t) t.hops.some(function (h) { return h[3] && typeof h[3] !== "string" && h[3][3] !== null && (ref = h[3]); });
+	/* salti muti di fila: una riga sola ("10-14  * * *  nessuna risposta") */
+	var rows = "", hops = t ? t.hops : [];
+	for (var i = 0; i < hops.length; i++) {
+		var h = hops[i], last = h[1] === ip;
+		if (!h[1]) {
+			var j = i;
+			while (j + 1 < hops.length && !hops[j + 1][1]) j++;
+			rows += "<tr><td>" + h[0] + (j > i ? "&ndash;" + hops[j][0] : "") + "</td><td style='text-align:left'>* * *" +
+				(j > i ? sub(LT("nessuna risposta da " + (j - i + 1) + " salti", "no answer from " + (j - i + 1) + " hops")) : "") +
+				"</td><td>&ndash;</td></tr>";
+			i = j;
+			continue;
+		}
+		rows += "<tr" + (last ? " class='nm-last'" : "") + "><td>" + h[0] + "</td><td style='text-align:left'>" + esc(h[1]) +
+			hopInfo(h[1], h[3], h[2], ref) + "</td><td>" + ms(h[2]) + "</td></tr>";
+	}
 	var state;
 	if (t && t.done) {
 		var arrived = t.hops.some(function (h) { return h[1] === ip; });
 		state = arrived ? LT("Arrivato al server in ", "Reached the server in ") + t.hops.length + LT(" salti.", " hops.")
 			: LT("Il server non risponde al traceroute: l'ultimo salto visibile &egrave; il punto pi&ugrave; vicino che si pu&ograve; misurare.",
-				"The server does not answer traceroute: the last visible hop is the closest point that can be measured.");
+				"The server does not answer traceroute: the last visible hop is the closest point that can be measured.") +
+				(hops.length && !hops[hops.length - 1][1] && hops.length < 20 ? LT(" Fermato dopo 5 salti senza risposta.", " Stopped after 5 hops without an answer.") : "");
 	} else if (timedOut) {
 		state = LT("Nessuna risposta dal router entro 45 s: forse &egrave; gi&agrave; in corso un altro traceroute. Riprova tra poco.",
 			"No answer from the router within 45 s: another traceroute may already be running. Try again shortly.");
@@ -1132,7 +1170,7 @@ Clicca sul riquadro "Server partita" per vedere il percorso (traceroute) verso i
 		<div class="nm-h"><span data-t="tr_title">Percorso verso</span> <span id="nm_trace_ip"></span>
 			<span class="r"><input type="button" class="nm-rng" value="Chiudi" data-t="tr_close" onclick="closeTrace();"></span></div>
 		<table width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable_table nm-t">
-		<tr><th>#</th><th style="text-align:left">IP</th><th>Ping</th></tr>
+		<tr><th>#</th><th style="text-align:left" data-t="tr_hop">IP &middot; posizione &middot; rete</th><th>Ping</th></tr>
 		<tbody id="nm_trace_body"></tbody>
 		</table>
 		<div class="nm-legend" id="nm_trace_state" style="margin-top:8px"></div>
