@@ -8,7 +8,7 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.6.9"
+VERSION="1.9.3"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).

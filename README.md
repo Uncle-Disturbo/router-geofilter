@@ -35,6 +35,11 @@ The pages switch language automatically: **Italian** if the router's interface i
 
 - **Game profiles**: the filter only touches the traffic of the game you choose. Profiles include Call of Duty / Warzone, Fortnite, Valorant, Apex Legends, EA Sports FC / Battlefield, Rocket League, Overwatch, CS2 / Dota 2 / Steam, PlayStation Network, Xbox Live, all UDP traffic, or your own ports. Login, chat and downloads are never blocked.
 - **Interactive map**: drag the house to move your home, drag the white dot (or use the slider) to change the radius, or search for a city.
+- **Three map views**: the flat map, a **tilted map** and a **globe** (drag to rotate), all in the same dark "neon coast" style with the main cities labelled. Tap a server for its details and the Allow/Deny buttons.
+
+  | Tilted map | Globe |
+  |---|---|
+  | ![Geo-Filter tilted map](docs/screenshots/geofilter-tilt.png) | ![Geo-Filter globe](docs/screenshots/geofilter-globe.png) |
 - **Ping Limit**: if the match server's ping is above a threshold (for example 60 ms), it is blocked for 15 minutes even if it is inside the circle.
 - **Ping Assist**: allows servers outside the circle when their ping is low enough.
 - **Spectator mode**: shows where servers and players are without blocking anything.
@@ -56,7 +61,7 @@ More details: [geofilter/README.md](geofilter/README.md)
 
 **How it works**
 
-1. Every second (or every 5, 30, 60 or 120 seconds, if you choose a longer **ping interval**) the router pings three targets: your **ISP gateway**, the **Internet** (1.1.1.1 by default) and the **game server** you are playing on. Many game servers, such as Warzone's, do not answer ping: then the router finds the last hop of the route that does and measures that instead (shown with `~`). It also reads how much download and upload the line is using, every second.
+1. Every second (or every 5, 30, 60 or 120 seconds, if you choose a longer **ping interval**) the router pings three targets: your **ISP gateway**, the **Internet** (1.1.1.1 by default) and the **game server** you are playing on. Many game servers, such as Warzone's, do not answer ping: then the router finds the last hop of the route that answers traceroute and measures that instead (shown with `~`). It also reads how much download and upload the line is using, every second.
 2. Every 5 seconds it checks which device in the house is using the line, and how much.
 3. When the Internet ping rises more than 30 ms (adjustable) above normal for at least 3 seconds, it records a **lag event** with its cause:
 
@@ -72,7 +77,7 @@ More details: [geofilter/README.md](geofilter/README.md)
 - The devices using the line right now.
 - The lag events, each with its cause, the busiest device at the time and whether you were in a match.
 - A diagnosis of the last 24 hours, with a suggested fix.
-- The game server tile: with no match in progress it shows the last server you played on. **Click it** for a live traceroute to the server:
+- The game server tile: with no match in progress it shows the last server you played on. **Click it** for a live traceroute to the server, with the city, network and AS of each hop (a city that is impossible for the hop's ping is marked `?`):
 
   ![Line Monitor traceroute](docs/screenshots/netmon-trace.png)
 - Your matches: server, duration, average/min/max ping, jitter, packet loss.
@@ -145,11 +150,12 @@ All three add-ons run as **root** and start automatically at every boot.
 - An `iptables` chain `GEOFILTER` at the top of `FORWARD` and an ipset `GeoFilterBlock`. They **drop UDP traffic** between the selected devices and blocked servers, only on the selected game's ports.
 - After a new block it flushes the hardware acceleration flow cache (`fc flush`).
 - It sends the IP addresses of game servers and players to **ip-api.com** (free external service) to find their location.
+- The page loads the coastlines and country borders for its maps from cdn.jsdelivr.net (Natural Earth data); if that fails, the flat map falls back to openstreetmap.org tiles. The city search uses nominatim.openstreetmap.org. These requests come from your browser and carry no data about your network.
 
 **Line Monitor**
 
 - It pings the ISP gateway, 1.1.1.1 (or the target you choose) and the match server once a second, or at the ping interval you choose.
-- When the match server does not answer ping, it runs a `traceroute` in the background (at most about once a day per server, or after 5 lost pings) and pings the last hop that answers. It also runs a `traceroute` when you click the game server tile.
+- When the match server does not answer ping, it runs a `traceroute` in the background (at most about once a day per server, or after 5 lost probes) and then measures the last hop that answers with a one-hop traceroute at each interval. It also runs a `traceroute` when you click the game server tile, and sends the hop IPs to ip-api.com to show their city and network.
 - It writes to JFFS about once an hour, plus once per lag event or match.
 - It sends the match server's IP to ip-api.com, only when Geo-Filter has not already located it.
 

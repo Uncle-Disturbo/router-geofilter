@@ -23,6 +23,29 @@ It limits online matches to servers and players within a radius of your home.
   - *Custom*: enter the game's UDP ports yourself (e.g. `3074-3079,9000`, max 15).
 - **Interactive map** in the router's web interface. Drag the house to move the center,
   drag the dot on the edge (or the slider) to change the radius, or search for a city.
+- **Tilted map and globe**: two more views next to the flat map, drawn in Arteria's style
+  (line icons, dark labels, pipes with packets: blue towards home, orange towards the server).
+  The *tilted map* shows the real map seen at an angle, with servers on stands and the faraway
+  ones on the edge in their direction; the *globe* shows arcs from home to each server and can be
+  dragged to rotate. Both zoom with the mouse wheel (after a click on the map, or with Ctrl) or the + / − buttons (the house button goes back
+  home), and the tilted map moves when dragged with the mouse.
+
+  | Tilted map | Globe |
+  |---|---|
+  | ![Tilted map](../docs/screenshots/geofilter-tilt.png) | ![Globe](../docs/screenshots/geofilter-globe.png) |
+
+  Tap a server for its details and the Allow/Deny buttons. They only display:
+  change home and radius in the flat map, with the search or with the slider.
+- **One map style for all three views ("neon coast")**: near-black sea, slightly lighter land,
+  coastlines drawn as a glowing blue line and country borders dashed in the same blue. The flat map
+  no longer uses OpenStreetMap tiles: it draws the same coastlines as the other two views (so it has
+  no street or city names). The browser loads them once (Natural Earth 1:110m, public domain,
+  `world-atlas` package, about 100 KB) from cdn.jsdelivr.net; the chosen view is remembered by that browser.
+- **Main cities**: each country's capital and largest cities (up to 5 for the biggest countries,
+  381 in all, Natural Earth 1:50m, built into the page) are labelled in the same neon style on all
+  three maps: a blue diamond and name, capitals in spaced capitals. The most important come first;
+  labels that would cover another label, home or a server are skipped. On the flat map more cities
+  appear as you zoom in (only capitals when zoomed far out); the globe starts with the 25 most important and adds more as you zoom in. They are only a reference: not clickable.
 - **Match server on the map**: only the server where the match is being played is highlighted,
   with an icon, a line from home and a box with city, distance and ping. The other servers
   (the ones Warzone "probes" from the menu) and the players stay as colored dots. The router
