@@ -9,7 +9,7 @@
 #                  status | check | remount | clear
 # =====================================================================
 
-VERSION="1.4.4"
+VERSION="1.4.5"
 # NM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${NM_ADDON:-/jffs/addons/netmon}"
 SCRIPT_PATH="$ADDON_DIR/netmon.sh"
@@ -424,11 +424,10 @@ load_last_server() {
 	is_ip "$2" || return 0
 	LAST_END="$1"; LAST_IP="$2"
 	LAST_PLACE="$(to_place "$3")"
-	if hop_ok "$5"; then
-		LAST_HOP="$5"
-		[ -s "$TMP_DIR/hop.$2" ] || echo "$5" > "$TMP_DIR/hop.$2"
-	elif [ "$4" = "-" ] || is_ip "$5"; then
-		LAST_HOP="?"      # mai misurato, o salto del formato vecchio (solo IP): si ricerca
+	# salto: si ricerca (un traceroute dopo l'avvio) se non e' gia' in memoria:
+	# quello salvato potrebbe essere di un percorso cambiato o non piu' valido
+	if hop_ok "$5" || is_ip "$5" || [ "$4" = "-" ]; then
+		LAST_HOP="?"
 	fi
 }
 
@@ -448,15 +447,46 @@ hop_search() {
 		if ping -c 2 -W 1 "$1" 2>/dev/null | grep -q "time="; then
 			_h="$1"
 		else
-			_c="$(traceroute -n -w 1 -q 1 -m 20 "$1" 2>/dev/null | awk -v gw="$GW_IP" -v srv="$1" '
+			ip_info "$1"
+			# salto candidato, il suo ping e il primo salto pubblico (il provider)
+			# shellcheck disable=SC2046
+			set -- "$1" $(traceroute -n -w 1 -q 1 -m 20 "$1" 2>/dev/null | awk -v gw="$GW_IP" -v srv="$1" '
 				$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $2 !~ /^(10|127)\./ && $2 !~ /^192\.168\./ &&
 				$2 !~ /^172\.(1[6-9]|2[0-9]|3[01])\./ && $2 !~ /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./ {
-					if (++n > 1 && $2 != gw && $2 != srv) l = $2 "@" $1 }
-				END { print l }')"
-			hop_ok "$_c" && _h="$_c"
+					if (++n == 1) r = $2; else if ($2 != gw && $2 != srv && $3 ~ /^[0-9.]+$/) { l = $2 "@" $1; lr = $3 } }
+				END { if (l != "") print l, lr, r }')
+			if hop_ok "$2" && hop_near "$1" "$2" "$3" "$4"; then _h="$2"; fi
 		fi
 		echo "$_h" > "$_hf.new"; mv -f "$_hf.new" "$_hf"
 	) &
+}
+# Il salto $2 (ping $3 ms) e' vicino al server $1? Se il percorso si spegne
+# subito dopo il provider, l'ultimo salto visibile e' a pochi km da casa: il suo
+# ping (2 ms) non direbbe nulla di un server a Las Vegas. Distanza tra il
+# provider ($4) e il server dalle posizioni geo-IP: la luce in fibra fa ~100 km
+# per ms di andata e ritorno, e il percorso vero e' piu' lungo della linea
+# retta. Il salto vale se il suo ping e' almeno meta' del minimo per arrivare al
+# server. Senza posizioni (ip-api non risponde) il salto vale.
+hop_near() {
+	ip_info "$1"; ip_info "$4"
+	_w=0
+	while [ "$_w" -lt 6 ]; do
+		[ -s "$TMP_DIR/info.$1" ] && [ -s "$TMP_DIR/info.$4" ] && break
+		{ [ -f "$TMP_DIR/info.$1" ] && [ ! -s "$TMP_DIR/info.$1" ]; } ||
+			{ [ -f "$TMP_DIR/info.$4" ] && [ ! -s "$TMP_DIR/info.$4" ]; } || break
+		sleep 1; _w=$((_w + 1))
+	done
+	[ -s "$TMP_DIR/info.$1" ] && [ -s "$TMP_DIR/info.$4" ] || return 0
+	cat "$TMP_DIR/info.$4" "$TMP_DIR/info.$1" | awk -F, -v rtt="$3" '
+		{ la[NR] = $(NF - 1); lo[NR] = $NF; sub(/\]$/, "", lo[NR]) }
+		END {
+			if (la[1] !~ /^-?[0-9.]+$/ || la[2] !~ /^-?[0-9.]+$/) exit 0
+			r = 3.14159265 / 180
+			x = sin((la[2] - la[1]) * r / 2); y = sin((lo[2] - lo[1]) * r / 2)
+			h = x * x + cos(la[1] * r) * cos(la[2] * r) * y * y
+			km = 12742 * atan2(sqrt(h), sqrt(1 - h))
+			exit (rtt + 0 >= km / 100 / 2) ? 0 : 1
+		}'
 }
 # il salto non serve piu' (non risponde, percorso cambiato): alla prossima occasione si ricerca
 hop_forget() { rm -f "$TMP_DIR/hop.$1"; }
@@ -1020,6 +1050,8 @@ start_daemon() {
 	expire "$TMP_DIR/start.lock" 60
 	mkdir "$TMP_DIR/start.lock" 2>/dev/null || return 0
 	if ! daemon_running; then
+		# salti trovati da una versione precedente o prima di un cambio di percorso: si ricercano
+		rm -f "$TMP_DIR"/hop.*
 		nohup sh "$SCRIPT_PATH" daemon >/dev/null 2>&1 &
 		echo $! > "$PID_FILE"
 	fi

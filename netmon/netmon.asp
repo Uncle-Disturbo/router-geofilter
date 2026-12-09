@@ -489,7 +489,7 @@ function renderServerTile(s, sx, thr) {
 	function place(x) { return x.city ? " &middot; " + esc(x.city) : ""; }
 	var mh = m ? hopIP(m.hop) : "";
 	/* stato del server della partita che blocca il ping, prima del ping al salto */
-	var mwait = m && m.hop === "-" ? LT(" non risponde al ping (nemmeno i salti del percorso)", " does not answer ping (nor do the hops of the route)")
+	var mwait = m && m.hop === "-" ? LT(" non risponde al ping e nessun salto vicino a lui risponde", " does not answer ping, nor does any hop near it")
 		: LT(" non risponde al ping: cerco il percorso&hellip;", " does not answer ping: tracing the route&hellip;");
 	if (m && (!m.noping || mh)) {
 		var v = lastPing(s.samples, 3, m.since);
@@ -500,13 +500,17 @@ function renderServerTile(s, sx, thr) {
 		label += " &middot; " + LT("ultimo", "last");
 		ip = m ? m.ip : L.ip;
 		if (L.hop === "?") val = "<small>" + LT("cerco il percorso&hellip;", "tracing the route&hellip;") + "</small>";
-		else if (L.hop === "-") val = "<small>" + LT("non risponde al ping", "does not answer ping") + "</small>";
+		else if (L.hop === "-") {
+			val = "<small>" + LT("non misurabile", "not measurable") + "</small>";
+			lh = LT("<br>non risponde al ping e nessun salto vicino a lui risponde", "<br>does not answer ping, nor does any hop near it");
+		}
 		else { val = msHop(L.rtt, lh); c = L.rtt === null ? "nm-n" : cls(L.rtt, 0, thr); }
 		sub = (m ? esc(m.ip) + mwait + "<br>" : "") +
-			esc(L.ip) + place(L) + LT(" &middot; partita ", " &middot; match ") + dayhm(L.end) + (lh ? hopNote(lh) : "");
+			esc(L.ip) + place(L) + LT(" &middot; partita ", " &middot; match ") + dayhm(L.end) + (L.hop === "-" ? lh : lh ? hopNote(lh) : "");
 	} else if (m) {
-		val = "<small>" + LT("non risponde al ping", "does not answer ping") + "</small>"; ip = m.ip;
-		sub = esc(m.ip) + place(m) + gf + (m.hop === "-" ? "" : "<br>" + LT("cerco il percorso&hellip;", "tracing the route&hellip;"));
+		val = "<small>" + (m.hop === "-" ? LT("non misurabile", "not measurable") : LT("non risponde al ping", "does not answer ping")) + "</small>"; ip = m.ip;
+		sub = esc(m.ip) + place(m) + gf + "<br>" + (m.hop === "-" ? LT("non risponde al ping e nessun salto vicino a lui risponde", "does not answer ping, nor does any hop near it")
+			: LT("cerco il percorso&hellip;", "tracing the route&hellip;"));
 	} else {
 		val = "<small>" + LT("nessuna partita", "no match") + "</small>";
 		sub = s.dev ? LT("dispositivo ", "device ") + devName(s.dev) : LT("imposta il dispositivo da gioco qui sotto", "set the gaming device below");

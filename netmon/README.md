@@ -97,7 +97,11 @@ if you know it, the **line speed**, then click **Apply**.
   answers ping can be thousands of km before the server). The tile, the chart, the CSV and the match history then show
   that hop's ping, marked `~` in the tile and the match history: it is a little lower than the
   real ping to the server, but it moves with it. The ISP's own routers (the gateway and the first
-  public hop) are never used. A new hop is searched after 5 lost probes in a row or after a day;
+  public hop) are never used, and neither is a hop too close to home for the server's distance
+  (its ping must be at least half the minimum ping to the server's geo-IP location, at ~100 km
+  per ms of round trip): when the route goes dark right after the ISP, as it does towards some
+  US servers, a 2 ms hop in your own city would say nothing about a server in Las Vegas, and
+  the tile shows "not measurable" instead. A new hop is searched after 5 lost probes in a row or after a day;
   if no hop answers, the latency is "not measured" (not "lost") and the search is retried
   after 10 minutes.
 - The traceroute stops after 20 hops (about 20 s at most), or after 5 hops in a row without an
