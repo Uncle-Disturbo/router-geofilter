@@ -57,7 +57,9 @@ It limits online matches to servers and players within a radius of your home.
 - **Download CSV**: exports the detected connections and opens directly in Excel. Text that would be read as a formula gets an apostrophe in front.
 - **Filter mode**: blocks hosts outside the radius.
 - **Spectator mode**: shows on the map where servers and players are, without blocking anything.
-- **Ping Assist**: allows hosts outside the radius if their ping is below a threshold.
+- **Ping Assist**: allows hosts outside the radius if their ping is below a threshold (up to 10 are measured
+  at once). While it waits for its ping, a server your device contacted stays reachable; a host that
+  called from outside is held back.
 - **Ping Limit**: as soon as it recognises the match server the router measures its latency
   (ping; if the server does not answer, like Call of Duty's Azure servers, it uses traceroute and takes
   the last router of the data center, shown with `~`). If it exceeds the threshold (e.g. 60 ms) the server
@@ -77,11 +79,15 @@ It limits online matches to servers and players within a radius of your home.
 1. Every 2 seconds the router reads the active connections (`/proc/net/nf_conntrack`)
    of the filtered devices.
 2. New IPs are geolocated with ip-api.com (in batches of 100, max 15 requests per minute),
-   starting with the servers your device exchanges packets with.
+   starting with the servers your device contacted, then the hosts that called from outside in order of
+   arrival. A location is kept for a day. Replies are limited in size, and only the requested IPs are accepted.
 3. If a host is out of range, it goes into the `GeoFilterBlock` ipset for 1 hour. An `iptables`
    rule (chain `GEOFILTER` at the top of `FORWARD`) drops its traffic to and from the console.
 4. After a new block the Broadcom flow cache is flushed (`fc flush`), so hardware-accelerated
    connections are blocked too.
+5. At most 1000 hosts that called from outside are followed at the same time. During a flood the others wait
+   in the `GeoFilterWait` ipset: their packets are dropped until it is their turn, while your device can
+   still open its own connections to them. Servers your device contacts are never limited.
 
 Only **UDP** is filtered, and with a game profile only on that game's ports:
 a connection counts if the local **or** remote port is in the list. The same host

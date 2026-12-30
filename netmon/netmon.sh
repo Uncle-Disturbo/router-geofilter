@@ -9,7 +9,7 @@
 #                  status | check | remount | clear
 # =====================================================================
 
-VERSION="1.4.8"
+VERSION="1.4.9"
 # NM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${NM_ADDON:-/jffs/addons/netmon}"
 SCRIPT_PATH="$ADDON_DIR/netmon.sh"
@@ -363,7 +363,7 @@ to_place() { echo "$1" | awk "$AWK_JSON"'{ print place($0) }'; }
 # di una vera), poi curl si ferma da solo; i testi al massimo 128 caratteri.
 match_city() {
 	MATCH_CITY=""
-	[ -s "$GF_GEO" ] && MATCH_CITY="$(awk -v ip="$1" '$1 == ip && $5 != "?" { print $5 "," $4; exit }' "$GF_GEO")"
+	[ -s "$GF_GEO" ] && MATCH_CITY="$(awk -v ip="$1" '$1 == ip && $5 != "?" { print substr($5, 1, 128) "," substr($4, 1, 2); exit }' "$GF_GEO")"
 	if [ -z "$MATCH_CITY" ] && [ -s "$TMP_DIR/city.$1" ]; then read -r MATCH_CITY < "$TMP_DIR/city.$1"; fi
 	if [ -z "$MATCH_CITY" ] && [ ! -f "$TMP_DIR/city.$1" ]; then
 		touch "$TMP_DIR/city.$1"
@@ -547,7 +547,7 @@ ip_info() {
 	(
 		curl -s -m 5 "http://ip-api.com/line/$1?fields=status,countryCode,city,lat,lon,isp,org,as" 2>/dev/null | dd bs=1 count=1024 2>/dev/null | awk '
 			function s(x) { gsub(/[^A-Za-z0-9 .,()&+_-]/, "", x); return substr(x, 1, 128) }
-			function n(x) { return x ~ /^-?[0-9]+(\.[0-9]+)?$/ ? x : "null" }
+			function n(x) { return x ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/ ? x : "null" }
 			NR == 1 { if ($0 != "success") exit; ok = 1 }
 			NR == 2 { cc = $0 } NR == 3 { c = $0 } NR == 4 { la = $0 } NR == 5 { lo = $0 }
 			NR == 6 { isp = $0 } NR == 7 { org = $0 } NR == 8 { as = $0 }

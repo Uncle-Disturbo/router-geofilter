@@ -18,13 +18,14 @@ The pages switch language automatically: **Italian** if the router's interface i
 
 ## What's new
 
-**Geo-Filter 1.9.6 · Line Monitor 1.4.8 · Game Mode 1.0.16** (31 December 2026)
+**Geo-Filter 1.9.7 · Line Monitor 1.4.9 · Game Mode 1.0.17** (31 December 2026)
 
-- **Security fixes** from an AI security review: Geo-Filter handles the servers your device really talks to first, so unanswered packets from many fake addresses no longer take their place; Line Monitor limits the size of the replies it downloads; Game Mode limits what it writes to the system log; text that Excel could read as a formula is made harmless in the Geo-Filter CSV.
-- **Settings**: *Apply* saves only what you changed, so a page left open in an old tab no longer undoes changes made elsewhere.
-- **Geo-Filter**: a server is unblocked as soon as Ping Assist lets it through, and with *All games* a video, download or call is no longer taken for the match.
-- **Line Monitor**: a dropped connection now appears among the lag events as *Connection lost*.
-- **Game Mode**: turns hardware acceleration off again if the firmware turns it back on during a match.
+- **More security fixes** from the same AI security review.
+- **Geo-Filter under a flood**: hosts that call your device from outside are followed up to a limit, and the rest are held back until they are checked, instead of getting through. Servers your device contacts are never limited.
+- **Ping Assist**: up to 10 servers are measured at once, so the good ones are let through sooner. A far host that calls from outside waits for its ping before it can reach you.
+- **Geo-Filter**: replies from the location service are limited in size and checked before use, and a location is kept for a day. Blocks are applied all together, so a long server list no longer slows the filter down.
+- **Line Monitor**: malformed location data can no longer break the page.
+- **Game Mode**: traffic that only arrives from the Internet no longer turns it on or keeps it on.
 
 Older versions: [Releases](https://github.com/Uncle-Disturbo/router-geofilter/releases). To update, see [Updating](#updating).
 
@@ -161,7 +162,7 @@ All three add-ons run as **root** and start automatically at every boot.
 
 **Geo-Filter**
 
-- An `iptables` chain `GEOFILTER` at the top of `FORWARD` and an ipset `GeoFilterBlock`. They **drop UDP traffic** between the selected devices and blocked servers, only on the selected game's ports.
+- An `iptables` chain `GEOFILTER` at the top of `FORWARD` and two ipsets: `GeoFilterBlock` (blocked servers) and `GeoFilterWait` (hosts that call from outside and are still to be checked). They **drop UDP traffic** between the selected devices and those hosts, only on the selected game's ports.
 - After a new block it flushes the hardware acceleration flow cache (`fc flush`).
 - It sends the IP addresses of game servers and players to **ip-api.com** (free external service) to find their location.
 - The page loads the coastlines and country borders for its maps from cdn.jsdelivr.net (Natural Earth data); if that fails, the flat map falls back to openstreetmap.org tiles. The city search uses nominatim.openstreetmap.org. These requests come from your browser and carry no data about your network.

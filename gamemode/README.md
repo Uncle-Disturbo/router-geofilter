@@ -29,7 +29,9 @@ Tested on the GT-AX11000 Pro with Asuswrt-Merlin 3006.102.x. Also tested by user
 
 If you choose one or more **gaming devices**, only those are checked. If you choose none, flows on game ports also need real traffic in both directions (≥ 1.5 KB/s), so a video call on STUN port 3478 does not turn Game Mode on.
 
-If hardware acceleration hides the traffic of a connection (bytes not moving but connection alive), the page reports it. With a gaming device selected, such a connection on game ports still counts as a match.
+If hardware acceleration hides the traffic of a connection (bytes not moving but connection alive), the page reports it. With a gaming device selected, such a connection on game ports still counts as a match if it has carried traffic in both directions.
+
+Traffic that only arrives from the Internet never counts as a match: if the other side opened the connection, your device must also be sending at least 200 B/s.
 
 ## Things to know
 - **The router's QoS must be off** (QoS > Off). Game Mode replaces it.

@@ -21,7 +21,7 @@
 #                    status | check | remount | on | auto | off
 # =====================================================================
 
-VERSION="1.0.16"
+VERSION="1.0.17"
 # GM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${GM_ADDON:-/jffs/addons/gamemode}"
 SCRIPT_PATH="$ADDON_DIR/gamemode.sh"
@@ -459,7 +459,8 @@ reshape() {
 
 # ---------------------------------------------------------------------
 #  Rilevamento delle partite (conntrack, ogni 4 s)
-#  Un flusso UDP di un dispositivo LAN verso Internet e' una partita se:
+#  Un flusso UDP di un dispositivo LAN verso Internet e' una partita se ha
+#  traffico nei due sensi (almeno MIN_DIR se lo ha aperto l'altro lato) e:
 #  - corrisponde alle porte dei giochi scelti, oppure
 #  - e' il server marcato dal Geo-Filter, oppure
 #  - (rilevamento automatico) porta remota >= 1024 non esclusa, traffico
@@ -503,7 +504,7 @@ scan_flows() {
 		printf "" > newf
 		stall = 0
 	}
-	FILENAME == ARGV[1] { pu[$1] = $2; pd[$1] = $3; havep = 1; next }
+	FILENAME == ARGV[1] { pu[$1] = $2; pd[$1] = $3; ps[$1] = $4; havep = 1; next }
 	$1 == "ipv4" && $3 == "udp" {
 		s1 = d1 = sp1 = dp1 = s2 = ""; b1 = b2 = 0; nb = 0
 		for (i = 4; i <= NF; i++) {
@@ -516,26 +517,43 @@ scan_flows() {
 			else if (k == "bytes") { nb++; if (nb == 1) b1 = val + 0; else if (nb == 2) b2 = val + 0 }
 		}
 		if (nb == 0) next
-		if (islan(s1) && s1 != lanip)      { d = s1; peer = d1; rp = dp1; lp = sp1; ub = b1; db = b2 }
-		else if (islan(s2) && s2 != lanip) { d = s2; peer = s1; rp = sp1; lp = dp1; ub = b2; db = b1 }
+		if (islan(s1) && s1 != lanip)      { d = s1; peer = d1; rp = dp1; lp = sp1; ub = b1; db = b2; out = 0 }
+		else if (islan(s2) && s2 != lanip) { d = s2; peer = s1; rp = sp1; lp = dp1; ub = b2; db = b1; out = 1 }
 		else next
 		if (priv(peer)) next
 		if (nd && !(d in isdev)) next
 		key = d "|" peer "|" rp "|" lp
-		print key, ub, db > newf
-		if (!havep || !(key in pu)) next
+		if (!havep || !(key in pu)) { print key, ub, db, "-" > newf; next }
 		du = ub - pu[key]; dd = db - pd[key]; if (du < 0) du = 0; if (dd < 0) dd = 0
 		# byte fermi ma timeout rinnovato dopo la lettura precedente: flusso
 		# vivo ma accelerato in hardware, che non aggiorna i contatori di
 		# conntrack. Con l accelerazione spenta i contatori sono sempre giusti.
 		fresh = (hw != "off" && du + dd == 0 && $5 + 0 > uto - (up - pt) && $0 ~ /ASSURED/)
+		# two: il traffico va nei due sensi? 1 si, 0 sembra di no, "n" no di sicuro, "-" mai
+		# misurato. Chi apre la connessione da fuori deve ricevere almeno MIN_DIR:
+		# altrimenti basterebbe mandare pacchetti alla porta del gioco per tenere accesa
+		# la modalita gioco. "n" vale solo se i contatori sono giusti (accelerazione
+		# spenta), e resta finche il traffico non torna nei due sensi.
+		two = ps[key]; if (two == "") two = "-"
+		if (du + dd > 0) {
+			need = out ? mind * (up - pt) : 1
+			if (du >= need && dd >= need) two = 1
+			else if (hw == "off" || (two == "n" && (du == 0 || dd == 0))) two = "n"
+			else two = 0
+		} else if (hw == "off") two = "n"
+		# byte fermi per l accelerazione: decidono i totali della connessione
+		else if (fresh && two != 1 && two != "n") {
+			lo2 = (ub < db) ? ub : db; hi2 = (ub < db) ? db : ub
+			two = (lo2 > 0 && (!out || lo2 * 10 >= hi2)) ? 1 : 0
+		}
+		print key, ub, db, two > newf
 		why = ""
 		if ((peer ":" rp) in isgf) why = "geofilter"
 		else if (inr(rp + 0, rlo, rhi, nrr) || inr(lp + 0, llo, lhi, nlr)) why = "porta"
 		else if (auto == "1" && rp + 0 >= 1024 && !inr(rp + 0, elo, ehi, nex)) why = "auto"
 		if (why == "") next
 		if (fresh) stall++
-		F[key] = why; FU[key] = du; FD[key] = dd; FR[key] = fresh
+		F[key] = why; FU[key] = du; FD[key] = dd; FR[key] = fresh; TW[key] = two
 	}
 	END {
 		dt = (up - pt); if (!havep || pt <= 0 || dt <= 0) exit
@@ -543,11 +561,11 @@ scan_flows() {
 		for (key in F) {
 			u = FU[key] / dt; w = FD[key] / dt; r = u + w
 			# Geo-Filter, e porte dei giochi per i dispositivi scelti: basta che il
-			# flusso sia vivo. Il resto deve sembrare una partita: traffico nei due
+			# flusso sia vivo e nei due sensi. Il resto deve sembrare una partita: traffico nei due
 			# sensi e velocita minima (STUN 3478 e intervalli larghi li usano anche
 			# le videochiamate), e per il rilevamento automatico anche massima.
 			trusted = (F[key] == "geofilter" || (F[key] == "porta" && nd))
-			if (trusted) { if (r < 300 && !FR[key]) continue }
+			if (trusted) { if ((r < 300 && !FR[key]) || TW[key] != 1) continue }
 			else if (r < minr || u < mind || w < mind || (F[key] == "auto" && r > maxr)) continue
 			split(key, a, "|")
 			printf "%s %s %s %s %d %d %s\n", a[1], a[2], a[3], a[4], u, w, F[key]

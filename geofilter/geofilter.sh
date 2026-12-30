@@ -8,21 +8,23 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.9.6"
+VERSION="1.9.7"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).
-CACHE_FORMAT=2
+CACHE_FORMAT=3
 ADDON_DIR="/jffs/addons/geofilter"
 SCRIPT_PATH="$ADDON_DIR/geofilter.sh"
 PAGE_SRC="$ADDON_DIR/geofilter.asp"
 WEB_DIR="/www/user/geofilter"          # servito come /user/geofilter/
 TMP_DIR="/tmp/geofilter"
-GEO_CACHE="$TMP_DIR/geo_cache"         # ip lat lon cc city
+GEO_CACHE="$TMP_DIR/geo_cache"         # ip lat lon cc city epoch
 PING_CACHE="$TMP_DIR/ping_cache"       # ip rtt epoch          (Ping Assist, ICMP)
 LAT_CACHE="$TMP_DIR/lat_cache"         # ip rtt epoch  rtt: "85", "~85" (traceroute) o "-"
-# hosts (e decisions, che il daemon copia in hosts), 15 colonne:
-#   ip state dist dev cc city lat lon rtt lastseen kind rport bytes act lrtt
+# hosts (e decisions, che il daemon copia in hosts), 16 colonne:
+#   ip state dist dev cc city lat lon rtt lastseen kind rport bytes act lrtt origine
+#   origine: 2 connessione aperta dal dispositivo, 1 aperta da fuori e il dispositivo
+#   ha risposto, 0 aperta da fuori e mai risposta (il mittente puo' essere falso)
 # Monitor Linea e Game Mode le leggono per posizione ($1 ip, $4 dev, $10 lastseen,
 # $11 kind, $12 rport): se cambiano, aumenta CACHE_FORMAT e aggiorna anche
 # update_match() in netmon/netmon.sh e scan_flows() in gamemode/gamemode.sh.
@@ -32,6 +34,8 @@ WAN_GEO="$TMP_DIR/wan_geo"            # lat lon cc city della connessione Intern
 PID_FILE="$TMP_DIR/daemon.pid"
 RELOAD_FLAG="$TMP_DIR/reload"
 IPSET_NAME="GeoFilterBlock"
+WAIT_SET="GeoFilterWait"   # host che chiamano da fuori e aspettano un controllo (vedi fw_pair)
+SET_MAX=131072             # voci al massimo in ciascuna delle due liste
 CHAIN="GEOFILTER"
 BLOCK_TIMEOUT=3600      # secondi di blocco per un host fuori raggio
 PINGLIMIT_TIMEOUT=900   # secondi di blocco per un server con ping sopra il Ping Limit
@@ -39,7 +43,12 @@ LAT_TTL=$PINGLIMIT_TIMEOUT  # una misura di latenza vale quanto il blocco che pu
 LOOP_SECS=2             # intervallo di controllo connessioni
 LOOKUP_MIN_INTERVAL=5   # ip-api.com: max 15 richieste batch al minuto
 HOST_TTL=600            # per quanto tempo un host resta visibile sulla mappa
-MAX_PINGS_PER_CYCLE=5
+MAX_PINGS_PER_CYCLE=10  # Ping Assist: ping per giro, tutti insieme (al massimo ~1 s)
+PINGS_INBOUND=3         # di cui riservati a chi chiama da fuori, se ce n'e' in attesa
+WAIT_TIMEOUT=60         # secondi in lista d'attesa, rinnovati a ogni giro
+MAX_INBOUND=1000        # host che chiamano da fuori seguiti insieme: gli altri aspettano
+MAX_HISTORY=500         # host di quel tipo, non piu' collegati, tenuti nell'elenco
+GEO_TTL=86400           # una posizione vale un giorno, poi si richiede
 GEO_API="http://ip-api.com/batch?fields=status,query,lat,lon,countryCode,city"
 
 [ -f /usr/sbin/helper.sh ] && . /usr/sbin/helper.sh
@@ -175,7 +184,8 @@ fw_apply() {
 	load_config
 	# contatori di byte per connessione (servono a riconoscere il server della partita)
 	[ -w /proc/sys/net/netfilter/nf_conntrack_acct ] && echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct
-	ipset create "$IPSET_NAME" hash:ip timeout "$BLOCK_TIMEOUT" -exist 2>/dev/null
+	ipset create "$IPSET_NAME" hash:ip timeout "$BLOCK_TIMEOUT" maxelem "$SET_MAX" -exist 2>/dev/null
+	ipset create "$WAIT_SET" hash:ip timeout "$WAIT_TIMEOUT" maxelem "$SET_MAX" -exist 2>/dev/null
 	iptables -N "$CHAIN" 2>/dev/null
 	iptables -F "$CHAIN"
 	while iptables -D FORWARD -j "$CHAIN" 2>/dev/null; do :; done
@@ -190,7 +200,7 @@ fw_apply() {
 		iptables -A "$CHAIN" -s "$net" -j RETURN
 		iptables -A "$CHAIN" -d "$net" -j RETURN
 	done
-	_fail=0
+	_fail=0; _wfail=0
 	for dev in $CFG_DEVICES; do
 		for proto in $_protos; do
 			if [ -z "$CFG_PORTS" ] && [ -z "$CFG_RPORTS" ]; then
@@ -201,6 +211,7 @@ fw_apply() {
 		done
 	done
 	[ "$_fail" = "1" ] && log "ERRORE: regole di blocco non applicate (porte: ${CFG_PORTS:-} ${CFG_RPORTS:-}). Il filtro NON blocca."
+	[ "$_wfail" = "1" ] && log "Lista d'attesa non disponibile: chi chiama da fuori passa finche' non e' controllato"
 	for ip in $CFG_DENY; do
 		ipset add "$IPSET_NAME" "$ip" timeout 0 -exist 2>/dev/null
 	done
@@ -216,6 +227,14 @@ fw_pair() {
 	iptables -A "$CHAIN" -p "$proto" -s "$dev" ${1:+-m multiport $1} -m set --match-set "$IPSET_NAME" dst -j DROP || _fail=1
 	# shellcheck disable=SC2086
 	iptables -A "$CHAIN" -p "$proto" -d "$dev" ${2:+-m multiport $2} -m set --match-set "$IPSET_NAME" src -j DROP || _fail=1
+	# lista d'attesa: scarta solo i pacchetti di chi ha aperto la connessione da fuori
+	# (--ctdir ORIGINAL). Cio' che il dispositivo invia, e le risposte alle connessioni
+	# aperte da lui, passano sempre: un pacchetto con il mittente falsificato non basta
+	# a impedire al dispositivo di contattare un server. Eccezione: se il falso usa le
+	# stesse porte, conntrack vede una connessione sola aperta da fuori e le risposte
+	# del server aspettano il ping (per questo ping_hosts riserva PINGS_INBOUND posti)
+	# shellcheck disable=SC2086
+	iptables -A "$CHAIN" -p "$proto" -d "$dev" ${2:+-m multiport $2} -m conntrack --ctdir ORIGINAL -m set --match-set "$WAIT_SET" src -j DROP 2>/dev/null || _wfail=1
 }
 
 fw_remove() {
@@ -223,6 +242,7 @@ fw_remove() {
 	iptables -F "$CHAIN" 2>/dev/null
 	iptables -X "$CHAIN" 2>/dev/null
 	ipset destroy "$IPSET_NAME" 2>/dev/null
+	ipset destroy "$WAIT_SET" 2>/dev/null
 }
 
 # Le connessioni gia' accelerate in hardware (Broadcom flow cache)
@@ -246,25 +266,29 @@ temp_block_count() {
 #  Raccolta connessioni, geolocalizzazione, decisione
 # ---------------------------------------------------------------------
 
-# Output: dev ip proto  (solo IP pubblici remoti dei dispositivi filtrati)
-# In ordine di priorita': prima gli host a cui il dispositivo ha inviato pacchetti, poi
-# quelli con piu' traffico, poi quelli visti da piu' tempo ($TMP_DIR/since: dev ip epoch).
-# geo_lookup (100 IP per richiesta) e process_cycle (MAX_PINGS_PER_CYCLE) servono i primi
-# della lista: pacchetti da mittenti falsi non devono togliere il posto agli host veri
+# Output: dev ip proto rport kind bytes act origine  (solo IP pubblici remoti dei
+# dispositivi filtrati; origine: 2, 1 o 0 come in hosts)
+# In ordine di priorita': prima gli host contattati dal dispositivo, dal piu' trafficato;
+# poi quelli che hanno chiamato da fuori e hanno avuto risposta, poi quelli senza risposta,
+# in ordine di arrivo ($TMP_DIR/since: dev ip epoch). geo_lookup (100 IP per richiesta) e
+# ping_hosts servono i primi della lista: cosi' chi manda pacchetti con mittenti falsi non
+# passa davanti a nessuno, e chi e' in coda viene sempre servito.
+# Di chi chiama da fuori se ne seguono al massimo MAX_INBOUND: gli altri finiscono in
+# $TMP_DIR/overflow e aspettano bloccati (process_cycle), non passano senza controllo
 collect_active() {
-	: > "$ACTIVE"
+	: > "$ACTIVE"; : > "$TMP_DIR/overflow"
 	[ -n "$CFG_DEVICES" ] && [ "$GAME_OK" = "1" ] || return 0
 	_wan="$(nvram get wan0_ipaddr)"
 	_tmax=180; read -r _tmax 2>/dev/null < /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream
 	touch "$TMP_DIR/since"
-	awk -v now="$(date +%s)" -v since="$TMP_DIR/since.new" -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
+	: > "$TMP_DIR/since.new"
+	awk -v now="$(date +%s)" -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
 	BEGIN {
 		np = ranges(ports, lo, hi); nr = ranges(rports, rlo, rhi); ne = ranges(excl, elo, ehi)
 		all = (np == 0 && nr == 0)
 		nd = split(devs, dv, " ")
 		ns = (svc == "") ? 0 : split(svc, sv, " ")
 		for (k = 1; k <= ns; k++) { split(sv[k], c, "/"); sbase[k] = ip2n(c[1]); ssize[k] = 2 ^ (32 - c[2]) }
-		printf "" > since
 	}
 	# "3074:3079,9000" -> L[k] e H[k], restituisce il numero di intervalli
 	function ranges(str, L, H,  n, k, pr, ab) {
@@ -333,10 +357,10 @@ collect_active() {
 		# traffico negli ultimi ~10 s: il timer della connessione e vicino al massimo
 		act = ($5 + 0 >= tmax - 10) ? 1 : 0
 		key = dev " " peer
-		# priorita: tutto il traffico della coppia, e se il dispositivo ha inviato almeno un
-		# pacchetto (connessione partita da lui, oppure a cui ha risposto)
+		# priorita: tutto il traffico della coppia, e chi ha aperto la connessione
 		tot[key] += b
-		if (dev == s1 || $0 !~ /\[UNREPLIED\]/) sent[key] = 1
+		o = (dev == s1) ? 2 : ($0 ~ /\[UNREPLIED\]/) ? 0 : 1
+		if (o > org[key] + 0) org[key] = o
 		# profilo "tutti i giochi": video (QUIC 443), download TCP, VPN e videochiamate non
 		# possono essere la partita. Traffico e attivita (usati solo per riconoscerla)
 		# contano solo per UDP verso una porta remota >= 1024 non esclusa
@@ -351,14 +375,18 @@ collect_active() {
 		for (j = 1; j <= nk; j++) {
 			key = order[j]
 			t = (key in first) ? first[key] : now
-			print key, t > since
 			w = now - t; if (w < 0) w = 0; if (w > 999999) w = 999999
 			b = (tot[key] > 999999999) ? 999999999 : tot[key]
+			o = org[key] + 0
 			# chiave a larghezza fissa (sotto 2^31 per il %d di busybox): basta sort -r
-			print sprintf("%010d%06d", b + ((key in sent) ? 1000000000 : 0), w), info[key], bytes[key] + 0, (key in active) ? 1 : 0
+			print o sprintf("%09d%09d", (o == 2) ? b : w, (o == 2) ? w : 0), t, info[key], bytes[key] + 0, (key in active) ? 1 : 0, o
 		}
 	}' "$TMP_DIR/since" tmax="$_tmax" \
-		/proc/net/nf_conntrack 2>/dev/null | sort -r | cut -d' ' -f2- > "$ACTIVE"
+		/proc/net/nf_conntrack 2>/dev/null | sort -r |
+	awk -v max="$MAX_INBOUND" -v since="$TMP_DIR/since.new" -v over="$TMP_DIR/overflow" '
+		{ print $3, $4, $2 > since }
+		$10 < 2 && ++n > max { if ($7 != "service") print $4, $10 > over; next }
+		{ print $3, $4, $5, $6, $7, $8, $9, $10 }' > "$ACTIVE"
 	mv -f "$TMP_DIR/since.new" "$TMP_DIR/since"
 }
 
@@ -398,7 +426,7 @@ mark_match_server() {
 		row[++n] = $0; unk[n] = ($15 == "?"); key = $1 SUBSEP $4; r = 0
 		if ((key in pb) && now > pt[key] && $13 + 0 >= pb[key] + 0) r = int(($13 - pb[key]) / (now - pt[key]))
 		rate[n] = r
-		if (cand($11) && $14 == 1 && r >= minrate && !($11 == "host" && r > maxrate) && !excl($2))
+		if (cand($11) && $14 == 1 && $16 != "0" && r >= minrate && !($11 == "host" && r > maxrate) && !excl($2))
 			if (!best || r > br) { best = n; br = r }
 	}
 	END {
@@ -471,6 +499,27 @@ latency_probe() {
 	) </dev/null >/dev/null 2>&1 &
 }
 
+# Funzioni awk per le risposte di ip-api.com. Arrivano in HTTP semplice, quindi chi sta
+# sul percorso puo' falsificarle: si leggono solo i primi byte (dd), i testi sono corti e
+# senza caratteri pericolosi, le coordinate devono essere numeri veri ed entro i limiti
+# (finiscono in status.js senza virgolette)
+AWK_GEO='
+function gs(r, k,  m) {
+	if (!match(r, "\"" k "\":\"[^\"]*\"")) return "?"
+	m = substr(r, RSTART + length(k) + 4, RLENGTH - length(k) - 5)
+	# conserva le lettere accentate (UTF-8); toglie spazi e caratteri pericolosi per JSON/HTML/CSV
+	gsub(/[[:space:][:cntrl:]"\\<>&;]/, "_", m)
+	if (length(m) > 60) { m = substr(m, 1, 60); sub(/[^ -~]+$/, "", m) }
+	return (m == "" ? "?" : m)
+}
+function country(r,  m) { m = gs(r, "countryCode"); return (m ~ /^[A-Z][A-Z]$/) ? m : "--" }
+function coord(r, k, max,  m) {
+	if (!match(r, "\"" k "\":[^,}]*")) return "x"
+	m = substr(r, RSTART + length(k) + 3, RLENGTH - length(k) - 3)
+	return (length(m) <= 20 && m ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/ && m + 0 >= -max && m + 0 <= max) ? m : "x"
+}
+'
+
 geo_lookup() {
 	_now=$(date +%s)
 	[ $((_now - LAST_LOOKUP)) -lt $LOOKUP_MIN_INTERVAL ] && return 0
@@ -481,29 +530,21 @@ geo_lookup() {
 	LAST_LOOKUP=$_now
 	_json="[$(awk '{ printf "%s\"%s\"", (NR>1 ? "," : ""), $1 }' "$TMP_DIR/lookup")]"
 	curl -s -m 8 -X POST -H "Content-Type: application/json" --data "$_json" "$GEO_API" 2>/dev/null |
-	awk '
-	function gs(r, k,  m) {
-		if (match(r, "\"" k "\":\"[^\"]*\"")) {
-			m = substr(r, RSTART + length(k) + 4, RLENGTH - length(k) - 5)
-			# conserva le lettere accentate (UTF-8); toglie spazi e caratteri pericolosi per JSON/HTML/CSV
-			gsub(/[[:space:][:cntrl:]"\\<>&;]/, "_", m)
-			return (m == "" ? "?" : m)
-		}
-		return "?"
-	}
-	function gn(r, k) {
-		if (match(r, "\"" k "\":-?[0-9.]+")) return substr(r, RSTART + length(k) + 3, RLENGTH - length(k) - 3)
-		return "x"
-	}
-	BEGIN { RS = "}" }
+	dd bs=1 count=40960 2>/dev/null |     # 100 risposte vere ne occupano meno della meta'
+	awk -v now="$_now" "$AWK_GEO"'
+	# solo gli indirizzi richiesti, una volta ciascuno
+	FILENAME == ARGV[1] { req[$1] = 1; next }
 	{
-		q = gs($0, "query"); if (q == "?") next
-		if (gs($0, "status") != "success") { print q, "x", "x", "--", "?"; next }
-		print q, gn($0, "lat"), gn($0, "lon"), gs($0, "countryCode"), gs($0, "city")
-	}' >> "$GEO_CACHE"
+		q = gs($0, "query"); if (!(q in req)) next
+		delete req[q]
+		la = lo = "x"
+		if (gs($0, "status") == "success") { la = coord($0, "lat", 90); lo = coord($0, "lon", 180) }
+		if (la == "x" || lo == "x") { print q, "x", "x", "--", "?", now; next }
+		print q, la, lo, country($0), gs($0, "city"), now
+	}' "$TMP_DIR/lookup" RS='}' - >> "$GEO_CACHE"
 }
 
-# Output: dev ip state dist cc city lat lon kind rport bytes act lrtt
+# Output: dev ip state dist cc city lat lon kind rport bytes act lrtt origine
 # lrtt = latenza da latency_probe: "N", "~N" (traceroute), "-" (nessuna risposta), "?" (mai misurata).
 # Ping Limit: un host nel raggio (o non localizzato) con latenza misurata sopra
 # la soglia diventa "pinglimit" e viene bloccato come quelli fuori raggio.
@@ -531,27 +572,35 @@ evaluate() {
 		lt = (ip in lr) ? lr[ip] : "?"
 		v = lt; sub(/^~/, "", v)
 		if (plim > 0 && (st == "inside" || st == "unknown") && v ~ /^[0-9]+$/ && v + 0 > plim) st = "pinglimit"
-		print $1, ip, st, d, c, ci, la, lo, $5, $4, $6, $7, lt
+		print $1, ip, st, d, c, ci, la, lo, $5, $4, $6, $7, lt, $8
 	}' "$GEO_CACHE" "$LAT_CACHE" "$ACTIVE"
 }
 
-# Imposta RTT (ms interi, "-" se nessuna risposta, "wait" se rimandato).
-# Usa _now di process_cycle.
-ping_rtt() {
-	# prima la misura ICMP di latency_probe, poi il ping ICMP di Ping Assist. Le stime
-	# "~N" da traceroute non valgono: sono piu basse del ping reale e farebbero
-	# passare server lontani
-	RTT="$(awk -v ip="$1" -v now="$_now" -v lt="$LAT_TTL" '
-		$1 != ip { next }
-		FILENAME == ARGV[1] { if (now - $3 < lt && $2 ~ /^[0-9]+$/) l = $2; next }
-		now - $3 < 300 { r = $2 }
-		END { print (l != "" ? l : r) }' "$LAT_CACHE" "$PING_CACHE")"
-	[ -n "$RTT" ] && return
-	if [ "$PINGS_DONE" -ge "$MAX_PINGS_PER_CYCLE" ]; then RTT="wait"; return; fi
-	PINGS_DONE=$((PINGS_DONE + 1))
-	RTT="$(ping -c 1 -W 1 "$1" 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | cut -d. -f1)"
-	[ -z "$RTT" ] && RTT="-"
-	echo "$1 $RTT $_now" >> "$PING_CACHE"
+# Ping Assist: misura gli host fuori raggio che non hanno una misura recente, al massimo
+# MAX_PINGS_PER_CYCLE per giro e tutti insieme. Prima gli host contattati dal dispositivo,
+# poi gli altri, sempre nell'ordine di ACTIVE. Usa _now.
+ping_hosts() {
+	_pids=""
+	for _ip in $(awk -v now="$_now" -v lt="$LAT_TTL" -v max="$MAX_PINGS_PER_CYCLE" -v res="$PINGS_INBOUND" '
+		FILENAME == ARGV[1] { if (now - $3 < lt && $2 ~ /^[0-9]+$/) ok[$1] = 1; next }
+		FILENAME == ARGV[2] { if (now - $3 < 300) ok[$1] = 1; next }
+		$3 == "outside" && !($2 in ok) { ok[$2] = 1; if ($14 == 2) a[++na] = $2; else if (nb < max) b[++nb] = $2 }
+		END {
+			if (res > nb + 0) res = nb + 0
+			for (i = 1; i <= na && i <= max - res; i++) { print a[i]; n++ }
+			for (i = 1; i <= nb && n < max; i++) { print b[i]; n++ }
+		}
+	' "$LAT_CACHE" "$PING_CACHE" "$TMP_DIR/eval"); do
+		(
+			_r="$(ping -c 1 -W 1 "$_ip" 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | cut -d. -f1)"
+			echo "$_ip ${_r:--} $_now" >> "$PING_CACHE"
+		) &
+		_pids="$_pids $!"
+	done
+	# solo questi: latency_probe puo' essere ancora in corso
+	# shellcheck disable=SC2086
+	[ -n "$_pids" ] && wait $_pids
+	return 0
 }
 
 process_cycle() {
@@ -559,48 +608,89 @@ process_cycle() {
 	[ -s "$ACTIVE" ] || return 0
 	geo_lookup
 	_now=$(date +%s)
-	# evaluate mantiene l'ordine di ACTIVE: i ping di Ping Assist vanno ai primi host
-	PINGS_DONE=0; _set=""
-	: > "$TMP_DIR/decisions"
-	evaluate | while read -r dev ip st d cc city lat lon kind rport bytes act lrtt; do
-		rtt="-"
-		if [ "$st" = "outside" ] && [ "$CFG_PING" -gt 0 ] 2>/dev/null; then
-			ping_rtt "$ip"
-			rtt="$RTT"
-			if [ "$rtt" = "wait" ]; then
-				st="pending"; rtt="-"
-			elif [ "$rtt" != "-" ] && [ "$rtt" -le "$CFG_PING" ] 2>/dev/null &&
-			     { [ "$CFG_PINGLIMIT" -le 0 ] || [ "$rtt" -le "$CFG_PINGLIMIT" ]; } 2>/dev/null; then
+	evaluate > "$TMP_DIR/eval"
+	[ "$CFG_PING" -gt 0 ] 2>/dev/null && ping_hosts
+	# niente nuovi blocchi con impostazioni appena cambiate (es. filtro
+	# disattivato): il prossimo giro ricarica la configurazione
+	_blk="$CFG_FILTER"
+	[ -f "$RELOAD_FLAG" ] && _blk=0
+	: > "$TMP_DIR/set.block"; : > "$TMP_DIR/set.wait"; touch "$TMP_DIR/wait0"
+	if [ "$_blk" = "1" ]; then
+		ipset list "$IPSET_NAME" > "$TMP_DIR/set.block" 2>/dev/null
+		ipset list "$WAIT_SET" > "$TMP_DIR/set.wait" 2>/dev/null
+	fi
+	# Un solo awk decide tutto e prepara i comandi per due soli "ipset restore": con un
+	# processo per indirizzo, molti mittenti (anche falsi) rallenterebbero il filtro.
+	# Un host fuori raggio che aspetta il ping di Ping Assist resta "pending": se lo ha
+	# contattato il dispositivo passa, come chi non e' ancora localizzato, ed e' tra i
+	# primi a essere misurato; se ha chiamato da fuori va nella lista d'attesa.
+	awk -v now="$_now" -v blk="$_blk" -v assist="${CFG_PING:-0}" -v plim="${CFG_PINGLIMIT:-0}" -v lt="$LAT_TTL" \
+	    -v bto="$BLOCK_TIMEOUT" -v pto="$PINGLIMIT_TIMEOUT" -v wto="$WAIT_TIMEOUT" \
+	    -v bset="$IPSET_NAME" -v wset="$WAIT_SET" -v allow=" $CFG_ALLOW " \
+	    -v brst="$TMP_DIR/block.rst" -v wrst="$TMP_DIR/wait.rst" -v newf="$TMP_DIR/newblocks" \
+	    -v w0f="$TMP_DIR/wait0.new" '
+	# in attesa, con la sua origine (0 o 1). Le connessioni con traffico nei due sensi
+	# possono essere accelerate e saltare iptables: alla prima volta vanno svuotate
+	function hold(ip, o) {
+		if (o == 1 && (!(ip in inw) || (ip in w0))) fresh = 1
+		if (!(ip in wait) || o > wait[ip]) wait[ip] = o
+	}
+	BEGIN { printf "" > brst; printf "" > wrst; printf "" > w0f; nb = 0 }
+	FILENAME == ARGV[1] { if ($2 == "timeout") inb[$1] = 1; next }
+	FILENAME == ARGV[2] { if ($2 == "timeout") inw[$1] = 1; next }
+	# misura ICMP di latency_probe, poi quella di Ping Assist. Le stime "~N" da
+	# traceroute non valgono: sono piu basse del ping reale e farebbero passare
+	# server lontani. Un ping riuscito vale, anche se scaduto, finche non arriva quello nuovo
+	FILENAME == ARGV[3] { if (now - $3 < lt && $2 ~ /^[0-9]+$/) lat[$1] = $2; next }
+	FILENAME == ARGV[4] { if ($2 != "-" || now - $3 < 300) png[$1] = $2; else delete png[$1]; next }
+	FILENAME == ARGV[5] { w0[$1] = 1; next }
+	FILENAME == ARGV[6] {
+		if (blk && !($1 in inb) && !index(allow, " " $1 " ")) hold($1, $2 + 0)
+		next
+	}
+	{
+		dev = $1; ip = $2; st = $3; lrtt = $13; rtt = "-"
+		if (st == "outside" && assist > 0) {
+			rtt = (ip in lat) ? lat[ip] : (ip in png) ? png[ip] : "wait"
+			if (rtt == "wait") {
+				st = "pending"; rtt = "-"
+				if (blk && $14 < 2) hold(ip, $14 + 0)
+			} else if (rtt != "-" && rtt + 0 <= assist && (plim <= 0 || rtt + 0 <= plim)) {
 				# Ping Assist non fa passare chi supera il Ping Limit
-				st="assist"
-				# bloccato prima (es. un ping perso): ora passa, quindi si sblocca subito.
-				# L'elenco dei bloccati si legge una volta per giro, solo se serve
-				[ -n "$_set" ] || _set="$(ipset list "$IPSET_NAME" 2>/dev/null)"
-				case "$_set" in *[!0-9.]"$ip timeout "*) ipset del "$IPSET_NAME" "$ip" 2>/dev/null ;; esac
-			fi
-		fi
+				st = "assist"
+				# bloccato prima (es. un ping perso): ora passa, quindi si sblocca subito
+				if (ip in inb) { print "del " bset " " ip > brst; delete inb[ip] }
+			}
+		}
 		# ping mostrato: quello di Ping Assist, altrimenti la latenza misurata
-		[ "$rtt" = "-" ] && [ "$lrtt" != "?" ] && rtt="${lrtt:--}"
-		# durata del blocco secondo il motivo (vuota = non si blocca)
-		case "$st" in
-			outside|denylist) _to="$BLOCK_TIMEOUT" ;;
-			pinglimit)        _to="$PINGLIMIT_TIMEOUT" ;;
-			*)                _to="" ;;
-		esac
-		# niente nuovi blocchi con impostazioni appena cambiate (es. filtro
-		# disattivato): il prossimo giro ricarica la configurazione
-		if [ -n "$_to" ] && [ "$CFG_FILTER" = "1" ] && [ ! -f "$RELOAD_FLAG" ]; then
-			[ "$st" = "outside" ] && st="blocked"
-			# la regola DROP agisce su ogni pacchetto (anche connessioni gia'
+		if (rtt == "-" && lrtt != "?" && lrtt != "") rtt = lrtt
+		# durata del blocco secondo il motivo (0 = non si blocca)
+		to = (st == "outside" || st == "denylist") ? bto : (st == "pinglimit") ? pto : 0
+		if (to && blk) {
+			if (st == "outside") st = "blocked"
+			# la regola DROP agisce su ogni pacchetto (anche connessioni gia
 			# aperte) e solo sulle porte del gioco: le altre connessioni restano
-			if ! ipset test "$IPSET_NAME" "$ip" >/dev/null 2>&1; then
-				ipset add "$IPSET_NAME" "$ip" timeout "$_to" -exist 2>/dev/null
-				touch "$TMP_DIR/newblocks"
-			fi
-		fi
+			if (!(ip in inb)) { inb[ip] = 1; add[++nb] = "add " bset " " ip " timeout " to; fresh = 1 }
+		}
+		# gia controllato e ammesso (anche per un altro dispositivo): non deve aspettare
+		if (st != "pending") seen[ip] = 1
 		# campo 15 = lrtt, usato e poi sostituito da mark_match_server
-		echo "$ip $st $d $dev $cc $city $lat $lon $rtt $_now ${kind:-host} ${rport:-0} ${bytes:-0} ${act:-0} ${lrtt:-?}" >> "$TMP_DIR/decisions"
-	done
+		print ip, st, $4, dev, $5, $6, $7, $8, rtt, now, $9, $10 + 0, $11 + 0, $12 + 0, lrtt, $14 + 0
+	}
+	END {
+		for (i = 1; i <= nb; i++) print add[i] > brst
+		for (ip in inw) if (!(ip in wait) || (ip in seen)) print "del " wset " " ip > wrst
+		for (ip in wait) if (!(ip in seen)) {
+			print "add " wset " " ip " timeout " wto > wrst
+			if (wait[ip] == 0) print ip > w0f
+		}
+		if (fresh) print "" > newf
+	}' "$TMP_DIR/set.block" "$TMP_DIR/set.wait" "$LAT_CACHE" "$PING_CACHE" "$TMP_DIR/wait0" "$TMP_DIR/overflow" "$TMP_DIR/eval" > "$TMP_DIR/decisions"
+	mv -f "$TMP_DIR/wait0.new" "$TMP_DIR/wait0"
+	if [ "$_blk" = "1" ] && [ ! -f "$RELOAD_FLAG" ]; then
+		set_restore "$TMP_DIR/block.rst"
+		set_restore "$TMP_DIR/wait.rst"
+	fi
 	mark_match_server
 	if [ -f "$TMP_DIR/newblocks" ]; then
 		rm -f "$TMP_DIR/newblocks"
@@ -608,25 +698,25 @@ process_cycle() {
 	fi
 }
 
+# Esegue i comandi ipset del file $1; se falliscono (es. lista piena) lo scrive nel log,
+# al massimo una volta all'ora
+set_restore() {
+	[ -s "$1" ] || return 0
+	ipset -exist restore < "$1" 2>/dev/null && return 0
+	[ $((_now - SET_ERR)) -lt 3600 ] && return 0
+	SET_ERR=$_now
+	log "ERRORE: lista dei blocchi non aggiornata del tutto (piena?): alcuni host non sono bloccati"
+}
+
 # Geolocalizza l'IP pubblico del router (richiesta senza IP = chi chiama)
 geo_wan() {
 	curl -s -m 8 "http://ip-api.com/json/?fields=status,lat,lon,countryCode,city" 2>/dev/null |
-	awk '
-	function gs(r, k,  m) {
-		if (match(r, "\"" k "\":\"[^\"]*\"")) {
-			m = substr(r, RSTART + length(k) + 4, RLENGTH - length(k) - 5)
-			gsub(/[[:space:][:cntrl:]"\\<>&;]/, "_", m); return m
-		}
-		return ""
-	}
-	function gn(r, k) {
-		if (match(r, "\"" k "\":-?[0-9.]+")) return substr(r, RSTART + length(k) + 3, RLENGTH - length(k) - 3)
-		return ""
-	}
+	dd bs=1 count=1024 2>/dev/null |
+	awk "$AWK_GEO"'
 	{
-		if (gs($0, "status") != "success") exit
-		la = gn($0, "lat"); lo = gn($0, "lon")
-		if (la != "" && lo != "") print la, lo, gs($0, "countryCode"), gs($0, "city")
+		la = coord($0, "lat", 90); lo = coord($0, "lon", 180)
+		if (gs($0, "status") == "success" && la != "x" && lo != "x") print la, lo, country($0), gs($0, "city")
+		exit
 	}' > "$WAN_GEO.new"
 	if [ -s "$WAN_GEO.new" ]; then mv -f "$WAN_GEO.new" "$WAN_GEO"; else rm -f "$WAN_GEO.new"; fi
 }
@@ -634,9 +724,11 @@ geo_wan() {
 merge_hosts() {
 	_now=$(date +%s)
 	touch "$TMP_DIR/decisions"
-	awk -v now="$_now" -v ttl="$HOST_TTL" '
+	# i piu' recenti stanno in cima. Degli host che hanno chiamato da fuori se ne tengono
+	# MAX_HISTORY: con mittenti falsi sempre nuovi l'elenco crescerebbe senza limite
+	awk -v now="$_now" -v ttl="$HOST_TTL" -v max="$MAX_HISTORY" '
 		FILENAME == ARGV[1] { seen[$1] = 1; print; next }
-		!($1 in seen) && (now - $10) < ttl { print }
+		!($1 in seen) && (now - $10) < ttl && ($16 == "2" || ++n <= max) { print }
 	' "$TMP_DIR/decisions" "$HOSTS_DB" > "$HOSTS_DB.new"
 	mv -f "$HOSTS_DB.new" "$HOSTS_DB"
 	: > "$TMP_DIR/decisions"
@@ -657,7 +749,7 @@ write_status() {
 		fi
 		printf ',"hosts":['
 		awk -v now="$_now" '
-		function num(v) { return (v ~ /^-?[0-9.]+$/) ? v : "null" }
+		function num(v) { return (v ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/) ? v : "null" }
 		{
 			k = ($11 == "") ? "host" : $11; rp = ($12 == "") ? 0 : $12
 			printf "%s[\"%s\",\"%s\",%s,\"%s\",\"%s\",\"%s\",%s,%s,\"%s\",%d,\"%s\",%d,%d]", (NR>1 ? "," : ""),
@@ -693,7 +785,7 @@ run_daemon() {
 	# daemon nuovo, avviato mentre questo finiva il suo "sleep")
 	trap '[ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"; exit 0' TERM INT
 	load_config
-	LAST_LOOKUP=0
+	LAST_LOOKUP=0; SET_ERR=0
 	_tick=0
 	log "Daemon avviato (v$VERSION)"
 	while true; do
@@ -719,12 +811,14 @@ run_daemon() {
 			write_status
 		fi
 		# evita che le cache crescano senza limite
-		if [ $((_tick % 900)) -eq 0 ]; then
-			# le ultime 5000 posizioni, piu' quelle degli host collegati ora
+		if [ $((_tick % 150)) -eq 0 ]; then
+			# le ultime 5000 posizioni, piu' quelle degli host collegati ora; mai quelle
+			# scadute, cosi' una risposta sbagliata non resta fino al riavvio
 			touch "$ACTIVE"
-			awk -v n="$(wc -l < "$GEO_CACHE")" 'FILENAME == ARGV[1] { use[$2] = 1; next }
-				FNR > n - 5000 || ($1 in use)' "$ACTIVE" "$GEO_CACHE" > "$GEO_CACHE.new" && mv -f "$GEO_CACHE.new" "$GEO_CACHE"
-			tail -n 500 "$PING_CACHE" > "$PING_CACHE.new" && mv -f "$PING_CACHE.new" "$PING_CACHE"
+			awk -v n="$(wc -l < "$GEO_CACHE")" -v now="$(date +%s)" -v ttl="$GEO_TTL" '
+				FILENAME == ARGV[1] { use[$2] = 1; next }
+				now - $6 < ttl && (FNR > n - 5000 || ($1 in use))' "$ACTIVE" "$GEO_CACHE" > "$GEO_CACHE.new" && mv -f "$GEO_CACHE.new" "$GEO_CACHE"
+			tail -n 2000 "$PING_CACHE" > "$PING_CACHE.new" && mv -f "$PING_CACHE.new" "$PING_CACHE"
 			tail -n 500 "$LAT_CACHE" > "$LAT_CACHE.new" && mv -f "$LAT_CACHE.new" "$LAT_CACHE"
 		fi
 		sleep "$LOOP_SECS"
@@ -996,6 +1090,7 @@ do_restart() {
 	# tutti i blocchi vengono rimossi; se il filtro e' attivo verranno rivalutati
 	# con le nuove impostazioni, se e' disattivato (o spettatore) restano sbloccati
 	ipset flush "$IPSET_NAME" 2>/dev/null
+	ipset flush "$WAIT_SET" 2>/dev/null
 	# anche le misure di latenza: un server scartato per ping alto va rimisurato,
 	# altrimenti verrebbe ribloccato subito con la misura vecchia
 	rm -f "$HOSTS_DB" "$PING_CACHE" "$LAT_CACHE"
@@ -1125,6 +1220,9 @@ do_check() {
 	ck_bin iptables "iptables" FAIL "il filtro non puo' bloccare" "the filter cannot block"
 	ck_ipt m set
 	ck_ipt m multiport
+	if iptables -m conntrack --help 2>&1 | grep -q ctdir; then ck OK "iptables" "-m conntrack --ctdir"
+	else ck WARN "iptables" "conntrack --ctdir assente: chi chiama da fuori passa finche' non e' controllato" \
+		"conntrack --ctdir missing: hosts calling from outside pass until they are checked"; fi
 	_s="GFcheck$$"
 	if ! find_bin ipset >/dev/null; then
 		ck_bin ipset "ipset" FAIL "il filtro non puo' bloccare" "the filter cannot block"
@@ -1152,7 +1250,7 @@ case "$1" in
 	firewall)   fw_apply ;;
 	# "Sblocca tutti" salva anche le impostazioni: il flag le fa ricaricare al daemon
 	# e, messo prima dello svuotamento, evita che un giro in corso riblocchi subito
-	flush)      touch "$RELOAD_FLAG"; ipset flush "$IPSET_NAME" 2>/dev/null; fw_apply; flush_flows
+	flush)      touch "$RELOAD_FLAG"; ipset flush "$IPSET_NAME" 2>/dev/null; ipset flush "$WAIT_SET" 2>/dev/null; fw_apply; flush_flows
 	            rm -f "$HOSTS_DB" "$LAT_CACHE"; touch "$HOSTS_DB" "$LAT_CACHE" ;;
 	daemon)     run_daemon ;;
 	status)     do_status ;;
