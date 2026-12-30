@@ -38,6 +38,7 @@ If hardware acceleration hides the traffic of a connection (bytes not moving but
 - Packets are marked in bits `0x7` (the same as ASUS traditional QoS), chain `GAMEMODE` in `mangle FORWARD`.
 - IPv4 only: IPv6 traffic goes into the Normal class (but still counts toward the line limit).
 - Guest networks (`br1`, `br2`…) are not limited in download.
+- If the firmware turns hardware acceleration back on during a match, the daemon turns it off again within 30 s.
 - If the firewall or the WAN restarts, the daemon puts rules and queues back within 30 s. If it cannot, it pauses and retries every minute.
 - If an iptables/ipset/tc command fails, the page shows a warning with the command; details are in the log.
 ## Installation

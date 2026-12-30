@@ -450,6 +450,30 @@ function useNetmon() {
 	el("gm_down").value = d; el("gm_up").value = u; markDirty();
 }
 
+/* custom_settings e' un file solo per tutti gli addon e il router lo riscrive intero: prima di
+   salvare si rileggono i valori attuali (questa stessa pagina) e si cambiano solo le chiavi in
+   "changes", cosi' una scheda aperta da tempo non annulla le modifiche fatte altrove.
+   Se la rilettura non riesce si usano i valori letti all'apertura. Stessa funzione nei tre addon. */
+var pending = null;   /* modifiche del salvataggio in corso: un secondo salvataggio si aggiunge a queste */
+function freshSettings(changes, cb) {
+	if (pending) { Object.assign(pending, changes); return; }
+	pending = Object.assign({}, changes);
+	var x = new XMLHttpRequest();
+	x.onloadend = function () {
+		var out = custom_settings;
+		try {
+			var m = x.status === 200 && /var custom_settings = (\{[\s\S]*?\});[ \t]*\r?\n/.exec(x.responseText);
+			if (m) out = JSON.parse(m[1]);
+		} catch (e) { if (window.console) console.error("settings:", e); }
+		Object.assign(out, pending);
+		pending = null;
+		cb(out);
+	};
+	x.open("GET", window.location.pathname + "?_=" + Date.now(), true);
+	x.timeout = 5000;
+	x.send();
+}
+
 function applySettings() {
 	var mode = (document.querySelector("input[name=gm_mode]:checked") || {}).value || "auto";
 	var down = parseInt(el("gm_down").value, 10) || 0, up = parseInt(el("gm_up").value, 10) || 0;
@@ -477,16 +501,18 @@ function applySettings() {
 	});
 	var prof = [];
 	[].forEach.call(document.querySelectorAll(".gm-pf:checked"), function (c) { prof.push(c.value); });
-	var v = { mode: mode, down: String(down), up: String(up), pct: el("gm_pct").value, lomax: el("gm_lomax").value,
+	var changes = {}, v = { mode: mode, down: String(down), up: String(up), pct: el("gm_pct").value, lomax: el("gm_lomax").value,
 		devs: devs.join(","), hi: hi.join(","), lo: lo.join(","), profiles: prof.join(",") || "none", ports: ports,
 		autodet: el("gm_autodet").checked ? "1" : "0" };
-	Object.keys(v).forEach(function (k) { custom_settings["gamemode_" + k] = v[k]; });
-	el("amng_custom").value = JSON.stringify(custom_settings);
-	document.form.action_script.value = "restart_gamemode";
-	document.form.current_page.value = window.location.pathname.substring(1);
-	document.form.next_page.value = window.location.pathname.substring(1);
-	if (typeof showLoading === "function") showLoading();
-	document.form.submit();
+	Object.keys(v).forEach(function (k) { changes["gamemode_" + k] = v[k]; });
+	freshSettings(changes, function (cs) {
+		el("amng_custom").value = JSON.stringify(cs);
+		document.form.action_script.value = "restart_gamemode";
+		document.form.current_page.value = window.location.pathname.substring(1);
+		document.form.next_page.value = window.location.pathname.substring(1);
+		if (typeof showLoading === "function") showLoading();
+		document.form.submit();
+	});
 }
 
 /* Arteria skin: the router's own theme (rog_support / tuf_support from state.js), as Arteria picks it */

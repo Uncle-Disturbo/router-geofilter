@@ -21,7 +21,7 @@
 #                    status | check | remount | on | auto | off
 # =====================================================================
 
-VERSION="1.0.14"
+VERSION="1.0.15"
 # GM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${GM_ADDON:-/jffs/addons/gamemode}"
 SCRIPT_PATH="$ADDON_DIR/gamemode.sh"
@@ -36,6 +36,7 @@ NM_STATUS="${GM_NMSTATUS:-/www/user/netmon/status.js}"   # Monitor Linea, se ins
 GF_HOSTS="/tmp/geofilter/hosts"                            # Geo-Filter, se installato
 PID_FILE="$TMP_DIR/daemon.pid"
 RELOAD_FLAG="$TMP_DIR/reload"
+SHAPED_F="$TMP_DIR/shaped"   # copia di SHAPED finche' le code sono attive: resta se il daemon muore
 FLOWS="$TMP_DIR/flows"       # dev peer rport lport up_Bps down_Bps why
 
 # Marchio dei pacchetti: bit 0-2 (gli stessi della QoS tradizionale ASUS,
@@ -321,6 +322,13 @@ hw_off() {
 	return 0
 }
 
+# Vero se il firmware ha riacceso l'accelerazione mentre il Game Mode e' attivo (es.
+# riavvio di un servizio): "fc status" dice "Flow Ucast Learning Enabled"
+hw_back() {
+	[ "$HW" = "off" ] && [ -n "$FC_BIN" ] || return 1
+	"$FC_BIN" status 2>/dev/null | grep -q 'Ucast Learning *Enabled'
+}
+
 hw_on() {
 	hw_detect
 	[ -n "$FC_BIN$RN_BIN" ] && HW="on"
@@ -387,6 +395,7 @@ shape_on() {
 		return 1
 	fi
 	TC_ERR=0; TC_CMD=""
+	SHAPED="$(shape_sig)"; echo "$SHAPED" > "$SHAPED_F"
 	hw_off
 	if shape_dev "$WAN_IF" "$LIM_U" 0 && RATES_UP="$SD_RATES" && shape_dev "$LAN_IF" "$LIM_D" 1; then
 		RATES_DOWN="$SD_RATES"
@@ -394,7 +403,6 @@ shape_on() {
 		log "Errore nel creare le code su $WAN_IF / $LAN_IF"
 		shape_off; return 1
 	fi
-	SHAPED="$(shape_sig)"
 	[ "$TC_ERR" -gt 0 ] && log "Code: $TC_ERR comandi falliti, le classi potrebbero non funzionare"
 	return 0
 }
@@ -407,7 +415,18 @@ shape_off() {
 		tc_present "$_d" && tcq qdisc del dev "$_d" root
 	done
 	SHAPED=""; RATES_UP=""; RATES_DOWN=""
+	rm -f "$SHAPED_F"
 	hw_on
+}
+
+# All'avvio: un daemon morto senza passare dal trap (kill -9, memoria finita) ha lasciato
+# le code attive e l'accelerazione spenta. Con la QoS del router accesa le code sono sue.
+clean_leftovers() {
+	[ -s "$SHAPED_F" ] || return 0
+	if qos_on; then rm -f "$SHAPED_F"; return 0; fi
+	log "Tolgo le code rimaste da un daemon interrotto"
+	read -r SHAPED < "$SHAPED_F"
+	shape_off
 }
 
 activate() {   # $1 motivo
@@ -665,6 +684,10 @@ cycle() {
 			if [ "$ACTIVE" = "1" ] && { [ "$SHAPED" != "$(shape_sig)" ] || ! tc_present "$WAN_IF" || ! tc_present "$LAN_IF"; }; then
 				reshape
 			fi
+			if [ "$ACTIVE" = "1" ] && hw_back; then
+				log "Accelerazione hardware riaccesa dal firmware: la spengo di nuovo"
+				hw_off
+			fi
 			check_warnings
 			JS_DEVICES="$(device_names_js)"
 		fi
@@ -691,6 +714,7 @@ run_daemon() {
 	hw_detect
 	JS_PROFILES="$(profiles_js)"
 	JS_DEVICES="$(device_names_js)"
+	clean_leftovers
 	reconfigure
 	log "Daemon avviato (v$VERSION): modo $CFG_MODE, linea ${DOWN_K}/${UP_K} kbps ($SPEED_SRC), WAN $WAN_IF"
 	while true; do

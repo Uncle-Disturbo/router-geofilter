@@ -10,9 +10,10 @@
 <title>Geo-Filter</title>
 <link rel="stylesheet" type="text/css" href="index_style.css">
 <link rel="stylesheet" type="text/css" href="form_style.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<!-- integrity: il browser rifiuta il file se non e' quello atteso (se cambi versione, aggiorna gli hash) -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" integrity="sha512-h9FcoyWjHcOcmEVkxOfTLnmZFWIH0iZhZT1H2TbOq55xssQGEJHEaIm+PgoUaZbRvQTNTluNOEfb1ZRy6D3BOw==" crossorigin="anonymous" referrerpolicy="no-referrer">
 <!-- Leaflet va caricato PRIMA di state.js: state.js porta RequireJS, che altrimenti intercetta Leaflet -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" integrity="sha512-puJW3E/qXDqYp9IfhAI54BJEaWIfloJ7JWs7OeD5i6ruC9JZL1gERT1wjtwXFlh7CjE7ZJ+/vcRZRkIYIb6p4g==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script language="JavaScript" type="text/javascript" src="/js/jquery.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/httpApi.js"></script>
 <script language="JavaScript" type="text/javascript" src="/state.js"></script>
@@ -714,31 +715,58 @@ function applySettings(actionScript) {
 	if (!cfg.devices.length && document.getElementById("gf_enable").checked) {
 		if (!confirm(T("Nessun dispositivo selezionato: il filtro non bloccherà nulla. Continuare?", "No device selected: the filter will not block anything. Continue?"))) return false;
 	}
-	custom_settings.geofilter_enabled = document.getElementById("gf_enable").checked ? "1" : "0";
-	custom_settings.geofilter_mode = document.getElementById("gf_mode").value;
-	custom_settings.geofilter_lat = String(lat);
-	custom_settings.geofilter_lon = String(lon);
-	custom_settings.geofilter_radius = String(rad);
-	custom_settings.geofilter_ping = String(ping);
-	custom_settings.geofilter_pinglimit = String(plim);
-	custom_settings.geofilter_tcp = document.getElementById("gf_tcp").checked ? "1" : "0";
-	custom_settings.geofilter_game = game;
-	custom_settings.geofilter_ports = ports;
-	custom_settings.geofilter_devices = cfg.devices.join(",");
-	custom_settings.geofilter_allow = cfg.allow.join(",");
-	custom_settings.geofilter_deny = cfg.deny.join(",");
-	if (JSON.stringify(custom_settings).length > 7900) { alert(T("Liste troppo lunghe", "Lists too long")); return false; }
-	submitSettings(actionScript);
+	var changes = {
+		geofilter_enabled: document.getElementById("gf_enable").checked ? "1" : "0",
+		geofilter_mode: document.getElementById("gf_mode").value,
+		geofilter_lat: String(lat),
+		geofilter_lon: String(lon),
+		geofilter_radius: String(rad),
+		geofilter_ping: String(ping),
+		geofilter_pinglimit: String(plim),
+		geofilter_tcp: document.getElementById("gf_tcp").checked ? "1" : "0",
+		geofilter_game: game,
+		geofilter_ports: ports,
+		geofilter_devices: cfg.devices.join(","),
+		geofilter_allow: cfg.allow.join(","),
+		geofilter_deny: cfg.deny.join(",")
+	};
+	if (JSON.stringify(Object.assign({}, custom_settings, changes)).length > 7900) { alert(T("Liste troppo lunghe", "Lists too long")); return false; }
+	submitSettings(changes, actionScript);
 	return true;
 }
 
-function submitSettings(actionScript) {
-	document.getElementById("amng_custom").value = JSON.stringify(custom_settings);
-	document.form.action_script.value = actionScript || "restart_geofilter";
-	document.form.current_page.value = window.location.pathname.substring(1);
-	document.form.next_page.value = window.location.pathname.substring(1);
-	if (typeof showLoading === "function") showLoading();
-	document.form.submit();
+/* custom_settings e' un file solo per tutti gli addon e il router lo riscrive intero: prima di
+   salvare si rileggono i valori attuali (questa stessa pagina) e si cambiano solo le chiavi in
+   "changes", cosi' una scheda aperta da tempo non annulla le modifiche fatte altrove.
+   Se la rilettura non riesce si usano i valori letti all'apertura. Stessa funzione nei tre addon. */
+var pending = null;   /* modifiche del salvataggio in corso: un secondo salvataggio si aggiunge a queste */
+function freshSettings(changes, cb) {
+	if (pending) { Object.assign(pending, changes); return; }
+	pending = Object.assign({}, changes);
+	var x = new XMLHttpRequest();
+	x.onloadend = function () {
+		var out = custom_settings;
+		try {
+			var m = x.status === 200 && /var custom_settings = (\{[\s\S]*?\});[ \t]*\r?\n/.exec(x.responseText);
+			if (m) out = JSON.parse(m[1]);
+		} catch (e) { if (window.console) console.error("settings:", e); }
+		Object.assign(out, pending);
+		pending = null;
+		cb(out);
+	};
+	x.open("GET", window.location.pathname + "?_=" + Date.now(), true);
+	x.timeout = 5000;
+	x.send();
+}
+function submitSettings(changes, actionScript) {
+	freshSettings(changes, function (cs) {
+		document.getElementById("amng_custom").value = JSON.stringify(cs);
+		document.form.action_script.value = actionScript || "restart_geofilter";
+		document.form.current_page.value = window.location.pathname.substring(1);
+		document.form.next_page.value = window.location.pathname.substring(1);
+		if (typeof showLoading === "function") showLoading();
+		document.form.submit();
+	});
 }
 
 function validatePorts(p) {
@@ -772,8 +800,9 @@ function isDirty() { return document.getElementById("gf_dirty").style.display !=
 
 function switchOffNow(key, hadEdits) {
 	if (hadEdits && applySettings()) return;
-	custom_settings["geofilter_" + key] = "0";
-	submitSettings();
+	var changes = {};
+	changes["geofilter_" + key] = "0";
+	submitSettings(changes);
 }
 
 function toggleEnable(chk) {

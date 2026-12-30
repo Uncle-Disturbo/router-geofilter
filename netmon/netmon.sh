@@ -9,7 +9,7 @@
 #                  status | check | remount | clear
 # =====================================================================
 
-VERSION="1.4.6"
+VERSION="1.4.7"
 # NM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${NM_ADDON:-/jffs/addons/netmon}"
 SCRIPT_PATH="$ADDON_DIR/netmon.sh"
@@ -42,7 +42,7 @@ MATCH_MIN_RATE=2000     # B/s: sotto questa velocita' un flusso UDP non e' una p
 MATCH_HOLD=20           # s senza traffico prima di considerare finita la partita
 MATCH_MIN_SECS=60       # partite piu' brevi non finiscono nello storico
 SAT_PCT=60              # % della linea oltre cui un lag e' "linea satura" (bufferbloat)
-BAD_N=3                 # ping alti consecutivi che aprono un evento di lag
+BAD_N=3                 # ping alti o persi consecutivi che aprono un evento di lag
 GOOD_N=5                # ping normali consecutivi che lo chiudono
 HOP_FAILS=20            # misure di fila senza risposta dal salto prima di cercarne un altro
 TRACE_GAP=5             # traceroute della pagina: salti muti di fila prima di fermarsi
@@ -201,8 +201,8 @@ refresh_gw_bg() {
 # $3, misurato con un traceroute di un solo salto (risponde anche chi ignora il
 # ping), con 3 sonde: si tiene la piu' bassa. Il salto non si aspetta: i router
 # di dorsale lasciano spesso senza risposta tutte le sonde per un po', e ognuna
-# fermerebbe il giro per 1 s. La risposta va in h.$2 ("time=N ms") e si legge
-# all'intervallo dopo.
+# fermerebbe il giro per 1 s. La risposta va in h.$2 ("IP@TTL time=N ms") e si
+# legge all'intervallo dopo: il salto scritto davanti dice a chi appartiene.
 ping_bg() {
 	[ -n "$1" ] || return 0
 	case "$1" in
@@ -211,7 +211,7 @@ ping_bg() {
 				_r="$(traceroute -n -f "${1#*@}" -m "${1#*@}" -q 3 -w 1 "$3" 2>/dev/null |
 					awk '$1 ~ /^[0-9]+$/ { for (i = 2; i < NF; i++) if ($(i + 1) == "ms" && $i ~ /^[0-9.]+$/ && (m == "" || $i < m + 0)) m = $i }
 						END { if (m != "") print "time=" m " ms" }')"
-				[ -n "$_r" ] && echo "$_r" > "$TMP_DIR/h.$2.new" && mv -f "$TMP_DIR/h.$2.new" "$TMP_DIR/h.$2"
+				[ -n "$_r" ] && echo "$1 $_r" > "$TMP_DIR/h.$2.new" && mv -f "$TMP_DIR/h.$2.new" "$TMP_DIR/h.$2"
 			) & ;;
 		*)
 			ping -c 1 -W 1 "$1" > "$TMP_DIR/p.$2" 2>/dev/null &
@@ -229,7 +229,9 @@ ping_result() {
 	_pf="$TMP_DIR/p.$1"
 	case "$2" in
 		*@*) [ -f "$TMP_DIR/h.$1" ] || return 0
-			_pf="$TMP_DIR/h.$1.r"; mv -f "$TMP_DIR/h.$1" "$_pf" ;;
+			_pf="$TMP_DIR/h.$1.r"; mv -f "$TMP_DIR/h.$1" "$_pf"
+			# risposta di un altro salto (server cambiato nel frattempo): non vale
+			read -r _l _ < "$_pf"; [ "$_l" = "$2" ] || return 0 ;;
 	esac
 	RTT="-"
 	while read -r _l; do
@@ -661,15 +663,24 @@ update_baseline() {
 	BASE_GW="${1:-0}"; BASE_IN="${2:-0}"
 }
 
-# Un evento inizia dopo BAD_N ping Internet consecutivi sopra base+soglia e
-# finisce dopo GOOD_N ping normali. La causa si decide alla fine.
+# Un evento inizia dopo BAD_N ping Internet consecutivi sopra base+soglia o persi
+# e finisce dopo GOOD_N ping normali. La causa si decide alla fine.
+# EV_BAD / EV_LOST: ping cattivi e, tra questi, quelli persi, contati dal primo
+# della serie (anche prima che l'evento si apra).
 bloat_check() {
-	case "$R_IN" in x|-|'') return 0 ;; esac
-	[ "$BASE_IN" -gt 0 ] || return 0
-	_v="${R_IN%.*}"
-	if [ "$_v" -gt $((BASE_IN + CFG_THR)) ]; then
+	case "$R_IN" in x|'') return 0 ;; esac
+	_v=0; _lost=0
+	if [ "$R_IN" = "-" ]; then _lost=1; else _v="${R_IN%.*}"; fi
+	# senza base (Internet mai raggiunto nell'ultima ora) non si aprono eventi; uno gia'
+	# aperto usa la sua, cosi' un'interruzione piu' lunga di un'ora resta un evento solo
+	_b="$BASE_IN"
+	[ "$_b" -le 0 ] && [ "$BLOAT" = "1" ] && _b="$EV_BASE"
+	[ "$_b" -gt 0 ] || return 0
+	if [ "$_lost" = "1" ] || [ "$_v" -gt $((_b + CFG_THR)) ]; then
 		BAD=$((BAD + 1)); GOOD=0
-		[ "$BAD" = "1" ] && BAD_T0="$NOW"   # l'evento parte dal primo ping alto
+		# l'evento parte dal primo ping cattivo
+		[ "$BLOAT" = "0" ] && [ "$BAD" = "1" ] && { BAD_T0="$NOW"; EV_BAD=0; EV_LOST=0; }
+		EV_BAD=$((EV_BAD + 1)); EV_LOST=$((EV_LOST + _lost))
 		if [ "$BLOAT" = "0" ] && [ "$BAD" -ge "$BAD_N" ]; then
 			BLOAT=1; EV_START="$BAD_T0"; EV_PEAK=0; EV_GWPEAK=0; EV_RX=0; EV_TX=0
 			EV_TALK=""; EV_GAME=0; EV_BASE="$BASE_IN"; EV_GWBASE="$BASE_GW"
@@ -689,12 +700,18 @@ bloat_check() {
 	[ -n "$MATCH_IP" ] && EV_GAME=1
 }
 
-# Causa: linea piena (bufferbloat), altrimenti gateway del provider gia' in
-# ritardo (rete del provider), altrimenti il problema e' piu' lontano.
+# Vero se almeno meta' dei ping cattivi dell'evento e' persa: connessione interrotta.
+ev_lost() { [ $((EV_LOST * 2)) -ge "$EV_BAD" ]; }
+
+# Causa: connessione interrotta (ev_lost), linea piena (bufferbloat), altrimenti
+# gateway del provider gia' in ritardo (rete del provider), altrimenti il
+# problema e' piu' lontano.
 end_event() {
-	BLOAT=0
+	BLOAT=0; BAD=0   # BAD: qui si arriva anche spegnendo il monitoraggio durante un evento
 	_dp=$((EV_RX * 100 / CAP_D)); _up=$((EV_TX * 100 / CAP_U))
-	if [ "$_dp" -ge "$SAT_PCT" ] || [ "$_up" -ge "$SAT_PCT" ]; then
+	if ev_lost; then
+		_cause="loss"
+	elif [ "$_dp" -ge "$SAT_PCT" ] || [ "$_up" -ge "$SAT_PCT" ]; then
 		if [ "$_up" -gt "$_dp" ]; then _cause="bloat_up"; else _cause="bloat_down"; fi
 	elif [ "$EV_GWBASE" -gt 0 ] && [ "$EV_GWPEAK" -gt $((EV_GWBASE + CFG_THR / 2)) ]; then
 		_cause="isp"
@@ -706,7 +723,7 @@ end_event() {
 	echo "$EV_START $NOW $EV_PEAK $EV_BASE $EV_GWPEAK $EV_GWBASE $EV_RX $EV_TX $_cause $EV_GAME ${EV_TALK:--} ${_tn:--}" >> "$EVENTS"
 	trim_file "$EVENTS" "$KEEP_EVENTS"
 	build_events_js
-	log "Lag: ping ${EV_BASE}->${EV_PEAK} ms per $((NOW - EV_START)) s, causa $_cause"
+	log "Lag: ping ${EV_BASE}->${EV_PEAK} ms per $((NOW - EV_START)) s, ping persi $EV_LOST su $EV_BAD, causa $_cause"
 }
 
 # ---------------------------------------------------------------------
@@ -811,7 +828,8 @@ write_status() {
 		fi
 		printf '"ivl":%s,' "$CFG_IVL"
 		if [ "$BLOAT" = "1" ]; then
-			printf '"bloat":{"since":%s,"peak":%s,"base":%s},' "$EV_START" "$EV_PEAK" "$EV_BASE"
+			_el=0; ev_lost && _el=1
+			printf '"bloat":{"since":%s,"peak":%s,"base":%s,"lost":%s},' "$EV_START" "$EV_PEAK" "$EV_BASE" "$_el"
 		else
 			printf '"bloat":null,'
 		fi

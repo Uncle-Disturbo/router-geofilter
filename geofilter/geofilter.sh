@@ -8,7 +8,7 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.9.4"
+VERSION="1.9.5"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).
@@ -252,9 +252,9 @@ collect_active() {
 	[ -n "$CFG_DEVICES" ] && [ "$GAME_OK" = "1" ] || return 0
 	_wan="$(nvram get wan0_ipaddr)"
 	_tmax=180; read -r _tmax 2>/dev/null < /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream
-	awk -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" '
+	awk -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
 	BEGIN {
-		np = ranges(ports, lo, hi); nr = ranges(rports, rlo, rhi)
+		np = ranges(ports, lo, hi); nr = ranges(rports, rlo, rhi); ne = ranges(excl, elo, ehi)
 		all = (np == 0 && nr == 0)
 		nd = split(devs, dv, " ")
 		ns = (svc == "") ? 0 : split(svc, sv, " ")
@@ -326,7 +326,13 @@ collect_active() {
 		# traffico negli ultimi ~10 s: il timer della connessione e vicino al massimo
 		act = ($5 + 0 >= tmax - 10) ? 1 : 0
 		key = dev " " peer
-		if (!(key in info)) { info[key] = dev " " peer " " p " " rp " " kind; order[++nk] = key }
+		# profilo "tutti i giochi": video (QUIC 443), download TCP, VPN e videochiamate non
+		# possono essere la partita. Traffico e attivita (usati solo per riconoscerla)
+		# contano solo per UDP verso una porta remota >= 1024 non esclusa
+		can = !all || (p == "udp" && rp + 0 >= 1024 && !inr(rp, ne, elo, ehi))
+		if (!(key in info)) order[++nk] = key
+		if (!(key in info) || (can && !(key in bytes))) info[key] = dev " " peer " " p " " rp " " kind
+		if (!can) next
 		bytes[key] += b
 		if (act) active[key] = 1
 	}
@@ -348,14 +354,19 @@ collect_active() {
 # il server della partita non e' ancora stato misurato avvia latency_probe in
 # background (poi il campo 15 diventa la velocita'): il risultato arriva in pochi secondi e serve sia
 # al riquadro sulla mappa sia al Ping Limit. Usa _now di process_cycle.
+# Nel profilo "Tutti i giochi" non sono una partita le porte MATCH_EXCLUDE (VPN, STUN,
+# Zoom, Google Meet) e i flussi sopra MATCH_MAX_RATE (streaming, download): stessi
+# valori di AUTO_EXCLUDE e MAX_RATE in gamemode/gamemode.sh.
 MATCH_MIN_RATE=2000
+MATCH_MAX_RATE=150000
+MATCH_EXCLUDE="1194,1701,3478:3481,4500,5349,8801:8810,19302:19309,51820"
 mark_match_server() {
 	touch "$TMP_DIR/bytes_prev"
 	# con impostazioni appena cambiate process_cycle non blocca (RELOAD_FLAG):
 	# allora nemmeno qui un server "pinglimit" va escluso dalla partita
 	_blk="$CFG_FILTER"
 	[ -f "$RELOAD_FLAG" ] && _blk=0
-	_need="$(awk -v now="$_now" -v minrate="$MATCH_MIN_RATE" -v game="$CFG_GAME" \
+	_need="$(awk -v now="$_now" -v minrate="$MATCH_MIN_RATE" -v maxrate="$MATCH_MAX_RATE" -v game="$CFG_GAME" \
 		-v filter="$_blk" -v dec="$TMP_DIR/decisions.new" -v prev="$TMP_DIR/bytes_prev.new" '
 	function cand(k) { return k == "server" || k == "host" || (k == "peer" && game == "custom") }
 	# esclusi: bloccati, negati, in analisi; scartati per ping alto solo se il
@@ -367,7 +378,7 @@ mark_match_server() {
 		row[++n] = $0; unk[n] = ($15 == "?"); key = $1 SUBSEP $4; r = 0
 		if ((key in pb) && now > pt[key] && $13 + 0 >= pb[key] + 0) r = int(($13 - pb[key]) / (now - pt[key]))
 		rate[n] = r
-		if (cand($11) && $14 == 1 && r >= minrate && !excl($2))
+		if (cand($11) && $14 == 1 && r >= minrate && !($11 == "host" && r > maxrate) && !excl($2))
 			if (!best || r > br) { best = n; br = r }
 	}
 	END {
@@ -385,6 +396,27 @@ mark_match_server() {
 	[ -n "$_need" ] && latency_probe "$_need"
 }
 
+# Funzioni awk per la distanza in km tra due punti (usate da min_rtt e evaluate)
+AWK_DIST='
+function rad(d) { return d * 3.14159265358979 / 180 }
+function dist(a1, o1, a2, o2,  dl, dn, h) {
+	dl = rad(a2 - a1); dn = rad(o2 - o1)
+	h = sin(dl/2)^2 + cos(rad(a1)) * cos(rad(a2)) * sin(dn/2)^2
+	return 2 * 6371 * atan2(sqrt(h), sqrt(1 - h))
+}
+'
+
+# Meta' del ping minimo possibile verso il server $1, in ms: distanza tra la
+# connessione Internet (WAN_GEO) e il server, con la fibra a ~100 km per ms di
+# andata e ritorno. Non stampa nulla se una delle due posizioni manca.
+min_rtt() {
+	[ -s "$WAN_GEO" ] && [ -s "$GEO_CACHE" ] || return 0
+	awk -v ip="$1" "$AWK_DIST"'
+	FILENAME == ARGV[1] { a1 = $1; o1 = $2; next }
+	$1 == ip && $2 != "x" && $3 != "x" { a2 = $2; o2 = $3; ok = 1 }
+	END { if (ok) printf "%.1f\n", dist(a1, o1, a2, o2) / 200 }' "$WAN_GEO" "$GEO_CACHE"
+}
+
 # Misura la latenza di un server in background (una misura alla volta).
 #  1) ping ICMP x3, si tiene il minimo (metodo "icmp");
 #  2) se il server non risponde al ping (tipico dei server Azure di Call of
@@ -400,14 +432,18 @@ latency_probe() {
 			# si ferma dopo 6 salti consecutivi senza risposta (traceroute riceve SIGPIPE).
 			# Se rispondono solo i primi 2 salti (modem, primo router del provider) la
 			# stima sarebbe falsamente bassa: in quel caso la misura resta "-"
-			_r="$("$_tr" -n -q 2 -w 1 -m 30 "$1" 2>/dev/null | awk '
+			# Se il percorso si spegne poco dopo il provider, l'ultimo salto e' vicino a casa e
+			# i suoi pochi ms non dicono nulla del server: la stima vale solo se e' almeno
+			# meta' del minimo per quella distanza (come hop_near in netmon.sh)
+			_min="$(min_rtt "$1")"
+			_r="$("$_tr" -n -q 2 -w 1 -m 30 "$1" 2>/dev/null | awk -v min="${_min:-0}" '
 				!/^ *[0-9]+ / { next }
 				{
 					b = ""
 					for (i = 2; i < NF; i++) if ($(i + 1) == "ms" && (b == "" || $i + 0 < b + 0)) b = $i
 					if (b != "") { last = b; hop = $1 + 0; miss = 0 } else if (++miss >= 6) exit
 				}
-				END { if (last != "" && hop >= 3) print "~" int(last + 0.5) }')"
+				END { if (last != "" && hop >= 3 && last + 0 >= min + 0) print "~" int(last + 0.5) }')"
 		fi
 		# ora di fine misura: la validita' (LAT_TTL) copre tutto il blocco che ne segue
 		echo "$1 ${_r:--} $(date +%s)" >> "$LAT_CACHE"
@@ -453,13 +489,7 @@ geo_lookup() {
 evaluate() {
 	awk -v hlat="$CFG_LAT" -v hlon="$CFG_LON" -v R="$CFG_RADIUS" \
 	    -v allow=" $CFG_ALLOW " -v deny=" $CFG_DENY " \
-	    -v now="$_now" -v ttl="$LAT_TTL" -v plim="$CFG_PINGLIMIT" '
-	function rad(d) { return d * 3.14159265358979 / 180 }
-	function dist(a1, o1, a2, o2,  dl, dn, h) {
-		dl = rad(a2 - a1); dn = rad(o2 - o1)
-		h = sin(dl/2)^2 + cos(rad(a1)) * cos(rad(a2)) * sin(dn/2)^2
-		return 2 * 6371 * atan2(sqrt(h), sqrt(1 - h))
-	}
+	    -v now="$_now" -v ttl="$LAT_TTL" -v plim="$CFG_PINGLIMIT" "$AWK_DIST"'
 	FILENAME == ARGV[1] { lat[$1]=$2; lon[$1]=$3; cc[$1]=$4; city[$1]=$5; next }
 	FILENAME == ARGV[2] { if (now - $3 < ttl) lr[$1] = $2; next }
 	{
@@ -508,7 +538,7 @@ process_cycle() {
 	[ -s "$ACTIVE" ] || return 0
 	geo_lookup
 	_now=$(date +%s)
-	PINGS_DONE=0
+	PINGS_DONE=0; _set=""
 	: > "$TMP_DIR/decisions"
 	evaluate | while read -r dev ip st d cc city lat lon kind rport bytes act lrtt; do
 		rtt="-"
@@ -521,6 +551,10 @@ process_cycle() {
 			     { [ "$CFG_PINGLIMIT" -le 0 ] || [ "$rtt" -le "$CFG_PINGLIMIT" ]; } 2>/dev/null; then
 				# Ping Assist non fa passare chi supera il Ping Limit
 				st="assist"
+				# bloccato prima (es. un ping perso): ora passa, quindi si sblocca subito.
+				# L'elenco dei bloccati si legge una volta per giro, solo se serve
+				[ -n "$_set" ] || _set="$(ipset list "$IPSET_NAME" 2>/dev/null)"
+				case "$_set" in *[!0-9.]"$ip timeout "*) ipset del "$IPSET_NAME" "$ip" 2>/dev/null ;; esac
 			fi
 		fi
 		# ping mostrato: quello di Ping Assist, altrimenti la latenza misurata

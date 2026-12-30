@@ -23,11 +23,12 @@ It tells you **when** ping rises, **by how much**, **why** and **who** in the ho
 - **Chart of the last 5 minutes**: the three ping lines and the bandwidth, lost packets
   (red marks) and the lag threshold. Click the legend to hide a line.
 - **Devices using the line now**: who is downloading or uploading and at what speed.
-- **Lag events**: every time the Internet ping goes above *baseline + threshold* for at least
+- **Lag events**: every time the Internet ping goes above *baseline + threshold*, or gets no answer, for at least
   3 seconds. For each event you see the ping (baseline → peak), the duration, the bandwidth, the most
   active device at the worst moment, whether you were in a match, and the **cause**:
   | Cause | Meaning |
   |---|---|
+  | Connection lost | At least half of the bad pings got no answer: the connection dropped. |
   | Line saturated (download / upload) | The line was full (≥ 60%): this is **bufferbloat**. Fix it at home with a bandwidth limiter (QoS/CAKE) or Game Mode. |
   | ISP network | Ping already rises at the ISP gateway while the line is not full: the ISP is congested. |
   | Beyond the ISP | The gateway is stable but the Internet is not: the problem is on the route to the servers. |
@@ -64,7 +65,7 @@ point. SSH commands and log messages stay in Italian.
   otherwise it takes the UDP flow with the most traffic (≥ 2 KB/s) from the gaming device
   to a remote port ≥ 1024 (this excludes DNS, NTP, QUIC/443 and other standard services).
 - **Baseline**: the lowest ping of the last hour. A lag event starts after 3 consecutive pings above
-  *baseline + threshold* (30 ms by default) and ends after 5 normal pings.
+  *baseline + threshold* (30 ms by default) or lost, and ends after 5 normal pings.
 - **ISP gateway (auto)**: if the router has a public IP it is the WAN gateway; if it is behind a
   modem (private WAN IP) it is the hop after the modem in the traceroute.
 - Data in RAM (`/tmp/netmon`): last 2 hours per second and 24 hours per minute.

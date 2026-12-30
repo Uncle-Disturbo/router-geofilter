@@ -238,6 +238,7 @@ var NM_URL = { status: "/user/netmon/status.js", hist: "/user/netmon/history.js"
 var NM_CAUSES = {
 	bloat_down: { t: LT("Linea satura in download", "Line saturated (download)"), c: "#e67e22" },
 	bloat_up:   { t: LT("Linea satura in upload", "Line saturated (upload)"), c: "#e74c3c" },
+	loss:       { t: LT("Connessione interrotta", "Connection lost"), c: "#c0392b" },
 	isp:        { t: LT("Rete del provider", "ISP network"), c: "#9b59b6" },
 	net:        { t: LT("Oltre il provider", "Beyond the ISP"), c: "#3498db" }
 };
@@ -535,7 +536,7 @@ function startTrace(ip) {
 	try { sessionStorage.setItem("nm_trace", JSON.stringify(req)); } catch (e) {}
 	pollTrace(req);
 	var gen = traceGen;
-	submitSettings("restart_netmontrace_" + ip, true, function (err) {
+	submitSettings("restart_netmontrace_" + ip, null, function (err) {
 		if (gen !== traceGen) return;     /* finestra chiusa o richiesta piu' nuova */
 		traceGen++;
 		try { sessionStorage.removeItem("nm_trace"); } catch (e) {}
@@ -646,7 +647,10 @@ function render(s) {
 	var badges = alive ? (s.enabled ? "<span class='nm-stat nm-ok'>" + LT("Monitoraggio attivo", "Monitoring active") + "</span>"
 			: "<span class='nm-stat nm-warn'>" + LT("Monitoraggio disattivato", "Monitoring disabled") + "</span>")
 		: "<span class='nm-stat nm-bad'>" + LT("Daemon fermo", "Daemon stopped") + "</span>";
-	if (s.bloat) badges += " <span class='nm-stat nm-bad'>&#9888; " + LT("LAG IN CORSO", "LAG NOW") + ": ping " + s.bloat.base + " &rarr; " + s.bloat.peak + " ms " + LT("da ", "for ") + dur(s.time - s.bloat.since) + "</span>";
+	var pi = lastPing(s.samples, 2);   /* ultimo ping Internet */
+	if (s.bloat) badges += " <span class='nm-stat nm-bad'>&#9888; " + (s.bloat.lost ? LT("CONNESSIONE INTERROTTA", "CONNECTION LOST")
+		: LT("LAG IN CORSO", "LAG NOW") + ": ping " + s.bloat.base + " &rarr; " + s.bloat.peak + " ms") + LT(" da ", " for ") + dur(s.time - s.bloat.since) + "</span>";
+	else if (s.enabled && alive && pi !== null && pi < 0) badges += " <span class='nm-stat nm-warn'>" + LT("Internet non risponde", "Internet not answering") + "</span>";
 	else if (s.enabled && alive) badges += " <span class='nm-stat nm-ok'>" + LT("Linea stabile", "Line stable") + "</span>";
 	if (s.match) badges += " <span class='nm-stat nm-game'>&#127918; " + LT("In partita da ", "In a match for ") + dur(s.time - s.match.since) + "</span>";
 	el("nm_daemon").innerHTML = badges;
@@ -655,7 +659,7 @@ function render(s) {
 	   mostrano l'ultimo ping misurato, le statistiche coprono almeno 10 ping */
 	var sm = s.samples, win = (s.ivl || 1) >= 30 ? 300 : 60, recent = sm.filter(function (r) { return r[0] > s.time - win; });
 	function col(k) { return recent.map(function (r) { return r[k]; }); }
-	var sg = stats(col(1)), si = stats(col(2)), sx = stats(col(3)), thr = s.thr, pg = lastPing(sm, 1), pi = lastPing(sm, 2);
+	var sg = stats(col(1)), si = stats(col(2)), sx = stats(col(3)), thr = s.thr, pg = lastPing(sm, 1);
 	tile("nm_t_gw", LT("Gateway provider", "ISP gateway"), ms(pg),
 		(s.gw ? esc(s.gw) + (s.gwauto ? " (auto)" : "") : LT("non trovato", "not found")) + " &middot; base " + (s.base.gw || "&ndash;") + " ms &middot; jitter " + f1(sg.jit, "ms"),
 		cls(pg, s.base.gw, thr));
@@ -784,7 +788,7 @@ function renderEvents(s) {
 	var tb = el("nm_events");
 	if (!s.events.length) { tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessun evento di lag registrato", "No lag events recorded") + "</td></tr>"; return; }
 	tb.innerHTML = s.events.slice(-15).reverse().map(function (e) {
-		return "<tr><td>" + dayhm(e[0]) + "</td><td>" + dur(e[1] - e[0]) + "</td><td>" + e[3] + " &rarr; <b>" + e[2] + "</b> ms</td>" +
+		return "<tr><td>" + dayhm(e[0]) + "</td><td>" + dur(e[1] - e[0]) + "</td><td>" + (e[2] ? e[3] + " &rarr; <b>" + e[2] + "</b> ms" : e[3] + " ms &rarr; <b>" + LT("perso", "lost") + "</b>") + "</td>" +
 			"<td>" + (e[5] ? e[5] + " &rarr; " + e[4] + " ms" : "&ndash;") + "</td><td>" + causePill(e[8]) + "</td>" +
 			"<td>" + mbps(e[6]) + " / " + mbps(e[7]) + "</td><td>" + (e[10] ? devName(e[10], e[11]) : "&ndash;") + "</td>" +
 			"<td>" + (e[9] ? "&#127918;" : "") + "</td></tr>";
@@ -837,6 +841,9 @@ function renderAdvice(s) {
 			LT(": &egrave; <b>bufferbloat</b>. ", ": this is <b>bufferbloat</b>. ");
 		html += LT("Soluzione: un limitatore di banda (QoS con CAKE) poco sotto la velocit&agrave; della linea, oppure un \"Game Mode\" che rallenta gli altri dispositivi mentre giochi.",
 			"Fix: a bandwidth limiter (QoS with CAKE) set slightly below the line speed, or a \"Game Mode\" that slows the other devices while you play.");
+	} else if (top === "loss") {
+		html += LT("La connessione a Internet si &egrave; <b>interrotta</b>: i ping non hanno avuto risposta. ", "The Internet connection <b>dropped</b>: pings got no answer. ");
+		html += LT("Controlla modem e cavi; se succede spesso, segnala gli orari al provider.", "Check the modem and the cables; if it happens often, report the times to your ISP.");
 	} else if (top === "isp") {
 		html += LT("Il ping sale gi&agrave; al <b>gateway del provider</b> senza che la tua linea sia piena: &egrave; congestione della rete del provider (spesso la sera). ",
 			"Ping already rises at the <b>ISP gateway</b> while your line is not full: the ISP network is congested (often in the evening). ");
@@ -879,17 +886,40 @@ function applySettings() {
 	if (isNaN(thr) || thr < 5 || thr > 500) { alert(LT("La soglia di lag deve essere tra 5 e 500 ms", "The lag threshold must be between 5 and 500 ms")); return; }
 	if (down < 0 || down > 10000 || up < 0 || up > 10000) { alert(LT("Velocita' della linea non valida (0 = automatica)", "Invalid line speed (0 = automatic)")); return; }
 	v.thr = String(thr); v.down = String(down); v.up = String(up);
-	custom_settings.netmon_enabled = el("nm_enable").checked ? "1" : "0";
-	NM_FIELDS.forEach(function (f) { custom_settings["netmon_" + f[1]] = v[f[1]]; });
-	submitSettings("restart_netmon");
+	var changes = { netmon_enabled: el("nm_enable").checked ? "1" : "0" };
+	NM_FIELDS.forEach(function (f) { changes["netmon_" + f[1]] = v[f[1]]; });
+	submitSettings("restart_netmon", changes);
 }
-/* quiet: solo l'evento (es. traceroute), senza salvare impostazioni. Va in
+/* custom_settings e' un file solo per tutti gli addon e il router lo riscrive intero: prima di
+   salvare si rileggono i valori attuali (questa stessa pagina) e si cambiano solo le chiavi in
+   "changes", cosi' una scheda aperta da tempo non annulla le modifiche fatte altrove.
+   Se la rilettura non riesce si usano i valori letti all'apertura. Stessa funzione nei tre addon. */
+var pending = null;   /* modifiche del salvataggio in corso: un secondo salvataggio si aggiunge a queste */
+function freshSettings(changes, cb) {
+	if (pending) { Object.assign(pending, changes); return; }
+	pending = Object.assign({}, changes);
+	var x = new XMLHttpRequest();
+	x.onloadend = function () {
+		var out = custom_settings;
+		try {
+			var m = x.status === 200 && /var custom_settings = (\{[\s\S]*?\});[ \t]*\r?\n/.exec(x.responseText);
+			if (m) out = JSON.parse(m[1]);
+		} catch (e) { if (window.console) console.error("settings:", e); }
+		Object.assign(out, pending);
+		pending = null;
+		cb(out);
+	};
+	x.open("GET", window.location.pathname + "?_=" + Date.now(), true);
+	x.timeout = 5000;
+	x.send();
+}
+/* changes null: solo l'evento (es. traceroute), senza salvare impostazioni. Va in
    background (XHR): la risposta di start_apply.htm non viene eseguita, quindi
    niente schermata di attesa che resta aperta e niente ricarica della pagina
    (che chiuderebbe la finestra del traceroute). Il router esegue l'evento lo stesso.
    onFail("login" | "error"): sessione scaduta (torna la pagina di accesso) o errore */
-function submitSettings(actionScript, quiet, onFail) {
-	if (quiet) {
+function submitSettings(actionScript, changes, onFail) {
+	if (!changes) {
 		var f = { current_page: "", next_page: "", group_id: "", modified: "0", action_mode: "apply", action_wait: "0",
 			first_time: "", action_script: actionScript, preferred_lang: document.form.preferred_lang.value,
 			firmver: document.form.firmver.value, amng_custom: "" };
@@ -909,17 +939,19 @@ function submitSettings(actionScript, quiet, onFail) {
 		x.send(body);
 		return;
 	}
-	el("amng_custom").value = JSON.stringify(custom_settings);
-	document.form.action_script.value = actionScript;
-	document.form.current_page.value = window.location.pathname.substring(1);
-	document.form.next_page.value = window.location.pathname.substring(1);
-	if (typeof showLoading === "function") showLoading();
-	document.form.submit();
+	freshSettings(changes, function (cs) {
+		el("amng_custom").value = JSON.stringify(cs);
+		document.form.action_script.value = actionScript;
+		document.form.current_page.value = window.location.pathname.substring(1);
+		document.form.next_page.value = window.location.pathname.substring(1);
+		if (typeof showLoading === "function") showLoading();
+		document.form.submit();
+	});
 }
 function clearHistory() {
 	if (!confirm(LT("Cancellare lo storico di eventi di lag, partite e profilo orario? Non si puo' annullare.",
 		"Delete the history of lag events, matches and the hourly profile? This cannot be undone."))) return;
-	submitSettings("restart_netmonclear");
+	submitSettings("restart_netmonclear", {});
 }
 function downloadCSV() {
 	if (!hist || !hist.minutes.length) { alert(LT("Nessun dato ancora", "No data yet")); return; }

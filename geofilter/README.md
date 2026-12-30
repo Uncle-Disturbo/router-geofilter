@@ -49,7 +49,8 @@ It limits online matches to servers and players within a radius of your home.
 - **Match server on the map**: only the server where the match is being played is highlighted,
   with an icon, a line from home and a box with city, distance and ping. The other servers
   (the ones Warzone "probes" from the menu) and the players stay as colored dots. The router
-  recognises it because it has ongoing traffic and the most bytes exchanged.
+  recognises it because it has ongoing traffic and the most bytes exchanged. With *All games*, only
+  UDP flows to remote ports from 1024 up and below 150 KB/s count, so a video or a download is not taken for a match.
 - **Table**: shows the last 10 connections; the CSV contains all of the last 10 minutes.
 - **Locate me**: places the house using the browser's GPS/Wi-Fi (only if you open the router
   interface over HTTPS), otherwise uses the estimated position of your Internet connection.
@@ -61,7 +62,8 @@ It limits online matches to servers and players within a radius of your home.
   (ping; if the server does not answer, like Call of Duty's Azure servers, it uses traceroute and takes
   the last router of the data center, shown with `~`). If it exceeds the threshold (e.g. 60 ms) the server
   is blocked for 15 minutes even if it is inside the radius: the match stops and the game looks for
-  another one. Measurements stay valid for 15 minutes. In Spectator mode the server is only flagged.
+  another one. If the last router that answers is too close to home for the server's distance, the
+  latency counts as unknown and the server is not blocked. Measurements stay valid for 15 minutes. In Spectator mode the server is only flagged.
 - **Allow/Deny lists**: with the buttons in the table or on the map dots.
 - **Multiple devices**: filters only the chosen consoles/PCs; the rest of the network is not touched.
 - **Preview**: when you change the radius you immediately see which hosts would enter or leave.
