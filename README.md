@@ -178,7 +178,9 @@ The add-ons have been tested on these routers:
 |---|---|---|
 | ASUS GT-AX11000 Pro | Asuswrt-Merlin 3006.102.9 | the author |
 | ASUS RT-AX88U Pro | not reported | **Murley5175** on SNBForums |
-| ASUS GT-BE98 | REAPER firmware | **androidh60** on SNBForums |
+| ASUS GT-BE98 | REAPER 3006.102.10_Reaper_v4.5.0_BETA | **androidh60** on SNBForums |
+
+On the GT-BE98, `check` reported all three add-ons as compatible (Geo-Filter 1.9.3, Line Monitor 1.4.5, Game Mode 1.0.12). The only warning was IPv6, which the add-ons do not handle on any router. REAPER shows the pages in its own **Add-ons** menu.
 
 They are plain shell scripts with no compiled programs, and they read the network interfaces from the router settings, so they should also run on other ASUS routers with Asuswrt-Merlin. How well depends on the add-on:
 
