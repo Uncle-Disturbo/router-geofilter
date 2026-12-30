@@ -195,7 +195,7 @@ var NM_IT = /^it/i.test(NM_LANG);
 function LT(it, en) { return NM_IT ? it : en; }
 /* testi fissi della pagina in inglese, per gli elementi con data-t (l'italiano e' scritto nell'HTML) */
 var NM_EN = {
-	title: "Game - Line Monitor",
+	title: "Traffic Analyzer - Line Monitor",
 	desc: "Real-time ping and jitter to your ISP, the Internet and the game server. When ping rises, the router records a " +
 		"<b>lag event</b> and shows its cause and the device that was using the line.",
 	h_live: "Last 5 minutes", gw: "ISP gateway", srv: "Game server", lg_down: "Download (Mbps, right axis)",
@@ -1038,7 +1038,7 @@ function initial() {
 <tr><td bgcolor="#4D595D" colspan="3" valign="top">
 <div id="ax" class="ax">
 <div>&nbsp;</div>
-<div class="formfonttitle" data-t="title">Game - Monitor Linea</div>
+<div class="formfonttitle" data-t="title">Traffic Analyzer - Monitor Linea</div>
 <div style="margin:10px 0 10px 5px;" class="splitLine"></div>
 <div class="formfontdesc" data-t="desc">Ping e jitter in tempo reale verso il provider, Internet e il server della partita. Quando il ping sale
 il router registra un <b>evento di lag</b>, ne indica la causa e il dispositivo che stava usando la linea.</div>

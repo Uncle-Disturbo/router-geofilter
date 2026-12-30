@@ -1,7 +1,7 @@
 # Game Mode (Asuswrt-Merlin)
 
 Gives game traffic priority over the other connections, like NetDuma's *Traffic Prioritisation*.
-Tested on the GT-AX11000 Pro with Asuswrt-Merlin 3006.102.x. On other routers run `gamemode.sh check` first: see [Compatibility](../README.md#compatibility).
+Tested on the GT-AX11000 Pro with Asuswrt-Merlin 3006.102.x. Also tested by users on the RT-AX88U Pro and the GT-BE98 (REAPER firmware). On other routers run `gamemode.sh check` first: see [Compatibility](../README.md#compatibility).
 
 ![Game Mode](../docs/screenshots/gamemode-top.png)
 
@@ -42,7 +42,7 @@ If hardware acceleration hides the traffic of a connection (bytes not moving but
 - If an iptables/ipset/tc command fails, the page shows a warning with the command; details are in the log.
 ## Installation
 See the step-by-step guide in the [main README](../README.md#installation-windows-terminal-step-by-step).
-The **Game Mode** page appears next to Geo-Filter (Game menu). Reload the browser with Ctrl+F5.
+The **Game Mode** page appears next to Geo-Filter (Traffic Analyzer menu). Reload the browser with Ctrl+F5.
 
 ## Commands (via SSH)
 

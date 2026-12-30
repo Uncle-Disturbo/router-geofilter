@@ -1505,7 +1505,7 @@ function updateModeBadge() {
 <tr><td bgcolor="#4D595D" colspan="3" valign="top">
 <div id="ax" class="ax">
 <div>&nbsp;</div>
-<div class="formfonttitle">Game - Geo-Filter</div>
+<div class="formfonttitle">Traffic Analyzer - Geo-Filter</div>
 <div style="margin:10px 0 10px 5px;" class="splitLine"></div>
 <div class="formfontdesc" data-en="Limits online matches to servers and players within a radius of your location. Drag the <b>home</b> to move the center, drag the <b>white dot</b> on the edge (or use the slider) for the radius, or click on the map.">Limita le partite online a server e giocatori entro un raggio dalla tua posizione.
 Trascina la <b>casa</b> per spostare il centro, trascina il <b>pallino bianco</b> sul bordo (o usa la barra) per il raggio,

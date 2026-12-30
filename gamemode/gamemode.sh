@@ -21,7 +21,7 @@
 #                    status | check | remount | on | auto | off
 # =====================================================================
 
-VERSION="1.0.12"
+VERSION="1.0.14"
 # GM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${GM_ADDON:-/jffs/addons/gamemode}"
 SCRIPT_PATH="$ADDON_DIR/gamemode.sh"
@@ -454,7 +454,7 @@ scan_flows() {
 	[ -s "$GF_HOSTS" ] && _gf="$(awk -v now="$NOW" '$11 == "match" && now - $10 <= 15 { printf "%s%s:%s", (n++ ? " " : ""), $1, $12 }' "$GF_HOSTS")"
 	awk -v lanip="$LAN_IP" -v mask="$LAN_MASK" -v devs="$CFG_DEVS" -v rules="$RULES" -v auto="$CFG_AUTODET" \
 	    -v excl="$AUTO_EXCLUDE" -v gf="$_gf" -v up="$_upc" -v pt="${CT_PREV_UP:-0}" -v newf="$TMP_DIR/ct_prev.new" \
-	    -v minr="$MIN_RATE" -v maxr="$MAX_RATE" -v mind="$MIN_DIR" -v uto="$UDP_TO" -v stallf="$TMP_DIR/stall" '
+	    -v minr="$MIN_RATE" -v maxr="$MAX_RATE" -v mind="$MIN_DIR" -v uto="$UDP_TO" -v stallf="$TMP_DIR/stall" -v hw="$HW" '
 	function ip2n(ip,  o) { split(ip, o, "."); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
 	function islan(ip,  n) { if (ip !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return 0; n = ip2n(ip); return n >= lbase && n < lbase + lsize }
 	function priv(ip,  o) {
@@ -505,9 +505,10 @@ scan_flows() {
 		print key, ub, db > newf
 		if (!havep || !(key in pu)) next
 		du = ub - pu[key]; dd = db - pd[key]; if (du < 0) du = 0; if (dd < 0) dd = 0
-		# byte fermi ma timeout appena rinnovato: flusso vivo ma accelerato
-		# in hardware, che non aggiorna i contatori di conntrack
-		fresh = (du + dd == 0 && $5 + 0 >= uto - 10 && $0 ~ /ASSURED/)
+		# byte fermi ma timeout rinnovato dopo la lettura precedente: flusso
+		# vivo ma accelerato in hardware, che non aggiorna i contatori di
+		# conntrack. Con l accelerazione spenta i contatori sono sempre giusti.
+		fresh = (hw != "off" && du + dd == 0 && $5 + 0 > uto - (up - pt) && $0 ~ /ASSURED/)
 		why = ""
 		if ((peer ":" rp) in isgf) why = "geofilter"
 		else if (inr(rp + 0, rlo, rhi, nrr) || inr(lp + 0, llo, lhi, nlr)) why = "porta"
@@ -786,6 +787,22 @@ ui_unlock() {
 	[ "$UI_LOCKED" = 1 ] && rmdir /tmp/addons_webui.lock 2>/dev/null
 	UI_LOCKED=0
 }
+# Posto della voce di menu: Traffic Analyzer, dopo Statistic. Il firmware nasconde quel
+# menu senza il motore Trend Micro (bwdpi) o fuori dalla modalita' router: li' _ta
+# resta vuoto e la voce va nel menu Game / System Info.
+menu_ta() {
+	_ta=""
+	case " $(nvram get rc_support) " in *" bwdpi "*) ;; *) return 0 ;; esac
+	case "$(nvram get sw_mode)" in ''|1) ;; *) return 0 ;; esac
+	menu_block | grep -q '^[[:space:]]*{url: "TrafficAnalyzer_Statistic.asp", tabName:' && _ta="TrafficAnalyzer_Statistic.asp"
+	return 0
+}
+# righe di menuTree.js dove deve stare la voce: il blocco Traffic Analyzer
+menu_block() { sed -n '/index: "menu_TrafficAnalyzer"/,/index: "menu_/p' /tmp/menuTree.js; }
+# vero se la voce c'e' gia', nel menu giusto
+menu_ok() {
+	if [ -n "$_ta" ]; then menu_block; else cat /tmp/menuTree.js; fi | grep -qF "url: \"$am_webui_page\", $MENU_TAG"
+}
 mount_ui() {
 	ui_lock
 	# lo slot gia' usato, se contiene ancora questa pagina: am_get_webui_page la riconosce solo
@@ -808,16 +825,18 @@ mount_ui() {
 		cp /www/require/modules/menuTree.js /tmp/
 		remount_menutree
 	fi
-	if ! grep -qF "url: \"$am_webui_page\", $MENU_TAG" /tmp/menuTree.js; then
+	menu_ta
+	if ! menu_ok; then
 		menutree_sed "/$MENU_TAG/d"
 		_anchor=""
-		# accanto al Geo-Filter se c'e', altrimenti nel menu Game / System Info
-		_gf="$(sed -n 's/.*url: "\([^"]*\)", tabName: "Geo-Filter".*/\1/p' /tmp/menuTree.js | head -n 1)"
-		for a in $_gf Advanced_GameBoost_Content.asp Tools_Sysinfo.asp Tools_OtherSettings.asp; do
-			if grep -q "url: \"$a\", tabName:" /tmp/menuTree.js; then _anchor="$a"; break; fi
+		# accanto al Geo-Filter se e' nello stesso menu
+		_gf="$(if [ -n "$_ta" ]; then menu_block; else cat /tmp/menuTree.js; fi |
+			sed -n 's/.*url: "\([^"]*\)", tabName: "Geo-Filter".*/\1/p' | head -n 1)"
+		for a in $_gf $_ta Advanced_GameBoost_Content.asp Tools_Sysinfo.asp Tools_OtherSettings.asp; do
+			if grep -q "^[[:space:]]*{url: \"$a\", tabName:" /tmp/menuTree.js; then _anchor="$a"; break; fi
 		done
 		if [ -n "$_anchor" ]; then
-			menutree_sed "/url: \"$_anchor\", tabName:/a {url: \"$am_webui_page\", $MENU_TAG},"
+			menutree_sed "/^[[:space:]]*{url: \"$_anchor\", tabName:/a {url: \"$am_webui_page\", $MENU_TAG},"
 			remount_menutree
 		else
 			log "Voce di menu non aggiunta: apri direttamente http://router/$am_webui_page"
@@ -885,7 +904,7 @@ do_install() {
 	echo ""
 	echo "Game Mode $VERSION installato."
 	echo "Apri l'interfaccia web del router: la pagina 'Game Mode' e' in $(cat "$TMP_DIR/page" 2>/dev/null)"
-	echo "(nel menu Game o System Info). Ricarica la pagina con Ctrl+F5."
+	echo "(nel menu Traffic Analyzer, o Game / System Info se manca). Ricarica la pagina con Ctrl+F5."
 	[ "$(nvram get qos_enable)" = "1" ] && echo "ATTENZIONE: la QoS del router e' attiva. Spegnila (QoS > Off), altrimenti il Game Mode non parte."
 }
 

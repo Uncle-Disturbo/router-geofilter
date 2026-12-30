@@ -1,7 +1,7 @@
 # Router add-ons for ASUS GT-AX11000 Pro (Asuswrt-Merlin)
 
 Three NetDuma-style gaming add-ons for ASUS routers running **Asuswrt-Merlin** (tested on 3006.102.x, see [Compatibility](#compatibility)).
-Each add-on gets its own page in the router's web interface, under the **Game** menu.
+Each add-on gets its own page in the router's web interface, under the **Traffic Analyzer** menu (under **Game** or **System Info** on routers, or in operation modes, that do not show it).
 
 | Add-on | What it does |
 |---|---|
@@ -141,7 +141,7 @@ All three add-ons run as **root** and start automatically at every boot.
 - If JFFS custom scripts are off, the installer turns them on (`nvram set jffs2_scripts=1`).
 - One line per add-on in `/jffs/scripts/services-start` and `/jffs/scripts/service-event`, plus one in `/jffs/scripts/firewall-start` for Geo-Filter. Each line ends with a `# GeoFilter`, `# NetMon` or `# GameMode` tag, and only those lines are removed on uninstall.
 - Settings in `/jffs/addons/custom_settings.txt`, with the `geofilter_`, `netmon_` and `gamemode_` prefixes.
-- A page in the router's web interface (a free `userN.asp` slot) and an entry in the **Game** menu. The menu file in `/tmp` is rebuilt at every boot.
+- A page in the router's web interface (a free `userN.asp` slot) and an entry in the **Traffic Analyzer** menu. The menu file in `/tmp` is rebuilt at every boot.
 - Connection byte counters turned on (`nf_conntrack_acct=1`), so the add-ons can see how much traffic each connection carries.
 - Working files in RAM, under `/tmp/geofilter`, `/tmp/netmon` and `/tmp/gamemode`.
 
@@ -172,7 +172,15 @@ To remove everything, see [Uninstalling](#uninstalling).
 
 ## Compatibility
 
-The add-ons have been tested on **one router only**: the ASUS GT-AX11000 Pro with Asuswrt-Merlin 3006.102.9. They are plain shell scripts with no compiled programs, and they read the network interfaces from the router settings, so they should also run on other ASUS routers with Asuswrt-Merlin. How well depends on the add-on:
+The add-ons have been tested on these routers:
+
+| Router | Firmware | Tested by |
+|---|---|---|
+| ASUS GT-AX11000 Pro | Asuswrt-Merlin 3006.102.9 | the author |
+| ASUS RT-AX88U Pro | not reported | **Murley5175** on SNBForums |
+| ASUS GT-BE98 | REAPER firmware | **androidh60** on SNBForums |
+
+They are plain shell scripts with no compiled programs, and they read the network interfaces from the router settings, so they should also run on other ASUS routers with Asuswrt-Merlin. How well depends on the add-on:
 
 | | Line Monitor | Geo-Filter | Game Mode |
 |---|---|---|---|
@@ -189,7 +197,7 @@ Not supported on any router:
 
 **Check your router before installing.** Every add-on has a `check` command that changes no settings and lists what it finds: model, firmware, kernel, the programs and kernel features it needs, hardware acceleration, QoS, IPv6 and dual WAN. Lines marked `NO` block the add-on, lines marked `!!` limit it. To run it, see [Step 5](#step-5-copy-the-add-ons-to-the-router).
 
-If you try the add-ons on a router other than the GT-AX11000 Pro, please paste the `check` output, and whether the add-ons worked, in an [issue](https://github.com/Uncle-Disturbo/router-geofilter/issues). This is how the table above gets filled with real results.
+If you try the add-ons on a router that is not in the first table, please paste the `check` output, and whether the add-ons worked, in an [issue](https://github.com/Uncle-Disturbo/router-geofilter/issues). This is how the tables above get filled with real results.
 
 ---
 
@@ -197,7 +205,7 @@ If you try the add-ons on a router other than the GT-AX11000 Pro, please paste t
 
 You need:
 
-- an ASUS router with **Asuswrt-Merlin** (tested on the GT-AX11000 Pro with 3006.102.9, see [Compatibility](#compatibility));
+- an ASUS router with **Asuswrt-Merlin** (see the tested routers in [Compatibility](#compatibility));
 - a Windows 10 or 11 PC on the same network. Windows already includes the `ssh` and `scp` commands.
 
 In the commands below, the router is `192.168.50.1` and the user name is `User`. Replace them with your router's address and the user name you use to log in to its web page. The user name is case-sensitive.
@@ -313,7 +321,7 @@ You only want some of the add-ons? Copy and install just those. Each one also wo
 
 ### Step 7: Open the pages
 
-Open the router's web interface and press **Ctrl+F5** to reload it. In the **Game** menu you now find **Geo-Filter**, **Line Monitor** and **Game Mode**. Then set each one up:
+Open the router's web interface and press **Ctrl+F5** to reload it. In the **Traffic Analyzer** menu you now find **Geo-Filter**, **Line Monitor** and **Game Mode**. Then set each one up:
 
 1. **Geo-Filter**: tick your console or PC, set your home and the radius on the map, choose the game, tick **Enable Geo-Filter** and click **Apply**.
 2. **Line Monitor**: choose the **gaming device**, enter your **line speed** and click **Apply**.
@@ -365,6 +373,9 @@ The second command also deletes the Line Monitor history.
 ---
 
 ## Credits
+
+Thanks to the SNBForums members who tested the add-ons on their routers:
+**Murley5175** (RT-AX88U Pro) and **androidh60** (GT-BE98 with REAPER firmware).
 
 The look of the three pages (colours, sizes, cards, buttons and fields) comes from
 [Arteria](https://github.com/IfSugar/arteria) by Iva Antonova, a live traffic map for Asuswrt-Merlin,

@@ -1,6 +1,6 @@
 # Line Monitor for Asuswrt-Merlin
 
-Connection quality monitor, tested on the GT-AX11000 Pro (Asuswrt-Merlin 3006.102.x). On other routers run `netmon.sh check` first: see [Compatibility](../README.md#compatibility).
+Connection quality monitor, tested on the GT-AX11000 Pro (Asuswrt-Merlin 3006.102.x). Also tested by users on the RT-AX88U Pro and the GT-BE98 (REAPER firmware). On other routers run `netmon.sh check` first: see [Compatibility](../README.md#compatibility).
 It tells you **when** ping rises, **by how much**, **why** and **who** in the house is causing it.
 
 ![Line Monitor](../docs/screenshots/netmon-top.png)

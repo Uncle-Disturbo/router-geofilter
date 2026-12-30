@@ -559,7 +559,7 @@ function initial() {
 <tr><td bgcolor="#4D595D" colspan="3" valign="top">
 <div id="ax" class="ax">
 <div>&nbsp;</div>
-<div class="formfonttitle">Game - Game Mode</div>
+<div class="formfonttitle">Traffic Analyzer - Game Mode</div>
 <div style="margin:10px 0 10px 5px;" class="splitLine"></div>
 <div class="formfontdesc" data-t="desc">I pacchetti della partita passano <b>sempre per primi</b>, prima di download, streaming e aggiornamenti degli altri dispositivi.
 Il router limita la linea poco sotto la sua velocit&agrave;: cos&igrave; la coda si forma nel router, dove pu&ograve; scegliere l'ordine, e non nel modem del provider.</div>

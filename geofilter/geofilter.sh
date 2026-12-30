@@ -8,7 +8,7 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.9.3"
+VERSION="1.9.4"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).
@@ -774,6 +774,22 @@ ui_unlock() {
 	[ "$UI_LOCKED" = 1 ] && rmdir /tmp/addons_webui.lock 2>/dev/null
 	UI_LOCKED=0
 }
+# Posto della voce di menu: Traffic Analyzer, dopo Statistic. Il firmware nasconde quel
+# menu senza il motore Trend Micro (bwdpi) o fuori dalla modalita' router: li' _ta
+# resta vuoto e la voce va nel menu Game / System Info.
+menu_ta() {
+	_ta=""
+	case " $(nvram get rc_support) " in *" bwdpi "*) ;; *) return 0 ;; esac
+	case "$(nvram get sw_mode)" in ''|1) ;; *) return 0 ;; esac
+	menu_block | grep -q '^[[:space:]]*{url: "TrafficAnalyzer_Statistic.asp", tabName:' && _ta="TrafficAnalyzer_Statistic.asp"
+	return 0
+}
+# righe di menuTree.js dove deve stare la voce: il blocco Traffic Analyzer
+menu_block() { sed -n '/index: "menu_TrafficAnalyzer"/,/index: "menu_/p' /tmp/menuTree.js; }
+# vero se la voce c'e' gia', nel menu giusto
+menu_ok() {
+	if [ -n "$_ta" ]; then menu_block; else cat /tmp/menuTree.js; fi | grep -qF "url: \"$am_webui_page\", $MENU_TAG"
+}
 mount_ui() {
 	ui_lock
 	# lo slot gia' usato, se contiene ancora questa pagina: am_get_webui_page la riconosce solo
@@ -797,15 +813,16 @@ mount_ui() {
 		cp /www/require/modules/menuTree.js /tmp/
 		remount_menutree
 	fi
-	if ! grep -qF "url: \"$am_webui_page\", $MENU_TAG" /tmp/menuTree.js; then
+	menu_ta
+	if ! menu_ok; then
 		# eventuale voce rimasta da una pagina precedente
 		menutree_sed "/$MENU_TAG/d"
 		_anchor=""
-		for a in Advanced_GameBoost_Content.asp Tools_Sysinfo.asp Tools_OtherSettings.asp; do
-			if grep -q "url: \"$a\", tabName:" /tmp/menuTree.js; then _anchor="$a"; break; fi
+		for a in $_ta Advanced_GameBoost_Content.asp Tools_Sysinfo.asp Tools_OtherSettings.asp; do
+			if grep -q "^[[:space:]]*{url: \"$a\", tabName:" /tmp/menuTree.js; then _anchor="$a"; break; fi
 		done
 		if [ -n "$_anchor" ]; then
-			menutree_sed "/url: \"$_anchor\", tabName:/a {url: \"$am_webui_page\", $MENU_TAG},"
+			menutree_sed "/^[[:space:]]*{url: \"$_anchor\", tabName:/a {url: \"$am_webui_page\", $MENU_TAG},"
 			remount_menutree
 		else
 			log "Voce di menu non aggiunta: apri direttamente http://router/$am_webui_page"
@@ -884,7 +901,7 @@ do_install() {
 	echo ""
 	echo "Geo-Filter $VERSION installato."
 	echo "Apri l'interfaccia web del router: la pagina 'Geo-Filter' e' in $(cat "$TMP_DIR/page" 2>/dev/null)"
-	echo "(nel menu Game o System Info). Ricarica la pagina con Ctrl+F5."
+	echo "(nel menu Traffic Analyzer, o Game / System Info se manca). Ricarica la pagina con Ctrl+F5."
 }
 
 do_uninstall() {
