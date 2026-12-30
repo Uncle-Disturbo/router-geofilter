@@ -8,7 +8,7 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.9.5"
+VERSION="1.9.6"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).
@@ -247,18 +247,24 @@ temp_block_count() {
 # ---------------------------------------------------------------------
 
 # Output: dev ip proto  (solo IP pubblici remoti dei dispositivi filtrati)
+# In ordine di priorita': prima gli host a cui il dispositivo ha inviato pacchetti, poi
+# quelli con piu' traffico, poi quelli visti da piu' tempo ($TMP_DIR/since: dev ip epoch).
+# geo_lookup (100 IP per richiesta) e process_cycle (MAX_PINGS_PER_CYCLE) servono i primi
+# della lista: pacchetti da mittenti falsi non devono togliere il posto agli host veri
 collect_active() {
 	: > "$ACTIVE"
 	[ -n "$CFG_DEVICES" ] && [ "$GAME_OK" = "1" ] || return 0
 	_wan="$(nvram get wan0_ipaddr)"
 	_tmax=180; read -r _tmax 2>/dev/null < /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream
-	awk -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
+	touch "$TMP_DIR/since"
+	awk -v now="$(date +%s)" -v since="$TMP_DIR/since.new" -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
 	BEGIN {
 		np = ranges(ports, lo, hi); nr = ranges(rports, rlo, rhi); ne = ranges(excl, elo, ehi)
 		all = (np == 0 && nr == 0)
 		nd = split(devs, dv, " ")
 		ns = (svc == "") ? 0 : split(svc, sv, " ")
 		for (k = 1; k <= ns; k++) { split(sv[k], c, "/"); sbase[k] = ip2n(c[1]); ssize[k] = 2 ^ (32 - c[2]) }
+		printf "" > since
 	}
 	# "3074:3079,9000" -> L[k] e H[k], restituisce il numero di intervalli
 	function ranges(str, L, H,  n, k, pr, ab) {
@@ -301,6 +307,7 @@ collect_active() {
 		if (o[1]==100 && o[2]>=64 && o[2]<=127) return 1
 		return 0
 	}
+	FILENAME == ARGV[1] { first[$1 " " $2] = $3; next }
 	$1=="ipv4" {
 		p=$3
 		if (p!="udp" && !(p=="tcp" && tcp=="1")) next
@@ -326,6 +333,10 @@ collect_active() {
 		# traffico negli ultimi ~10 s: il timer della connessione e vicino al massimo
 		act = ($5 + 0 >= tmax - 10) ? 1 : 0
 		key = dev " " peer
+		# priorita: tutto il traffico della coppia, e se il dispositivo ha inviato almeno un
+		# pacchetto (connessione partita da lui, oppure a cui ha risposto)
+		tot[key] += b
+		if (dev == s1 || $0 !~ /\[UNREPLIED\]/) sent[key] = 1
 		# profilo "tutti i giochi": video (QUIC 443), download TCP, VPN e videochiamate non
 		# possono essere la partita. Traffico e attivita (usati solo per riconoscerla)
 		# contano solo per UDP verso una porta remota >= 1024 non esclusa
@@ -337,9 +348,18 @@ collect_active() {
 		if (act) active[key] = 1
 	}
 	END {
-		for (j = 1; j <= nk; j++) { key = order[j]; print info[key], bytes[key] + 0, (key in active) ? 1 : 0 }
-	}' tmax="$_tmax" \
-		/proc/net/nf_conntrack 2>/dev/null > "$ACTIVE"
+		for (j = 1; j <= nk; j++) {
+			key = order[j]
+			t = (key in first) ? first[key] : now
+			print key, t > since
+			w = now - t; if (w < 0) w = 0; if (w > 999999) w = 999999
+			b = (tot[key] > 999999999) ? 999999999 : tot[key]
+			# chiave a larghezza fissa (sotto 2^31 per il %d di busybox): basta sort -r
+			print sprintf("%010d%06d", b + ((key in sent) ? 1000000000 : 0), w), info[key], bytes[key] + 0, (key in active) ? 1 : 0
+		}
+	}' "$TMP_DIR/since" tmax="$_tmax" \
+		/proc/net/nf_conntrack 2>/dev/null | sort -r | cut -d' ' -f2- > "$ACTIVE"
+	mv -f "$TMP_DIR/since.new" "$TMP_DIR/since"
 }
 
 # Il server della partita e' quello con la velocita' di traffico piu' alta
@@ -454,8 +474,9 @@ latency_probe() {
 geo_lookup() {
 	_now=$(date +%s)
 	[ $((_now - LAST_LOOKUP)) -lt $LOOKUP_MIN_INTERVAL ] && return 0
-	awk 'FILENAME==ARGV[1] { known[$1]=1; next } !($2 in known) { print $2 }' \
-		"$GEO_CACHE" "$ACTIVE" | sort -u | head -n 100 > "$TMP_DIR/lookup"
+	# nell'ordine di priorita' di ACTIVE, ogni IP una volta sola
+	awk 'FILENAME==ARGV[1] { known[$1]=1; next } !($2 in known) { known[$2]=1; print $2 }' \
+		"$GEO_CACHE" "$ACTIVE" | head -n 100 > "$TMP_DIR/lookup"
 	[ -s "$TMP_DIR/lookup" ] || return 0
 	LAST_LOOKUP=$_now
 	_json="[$(awk '{ printf "%s\"%s\"", (NR>1 ? "," : ""), $1 }' "$TMP_DIR/lookup")]"
@@ -538,6 +559,7 @@ process_cycle() {
 	[ -s "$ACTIVE" ] || return 0
 	geo_lookup
 	_now=$(date +%s)
+	# evaluate mantiene l'ordine di ACTIVE: i ping di Ping Assist vanno ai primi host
 	PINGS_DONE=0; _set=""
 	: > "$TMP_DIR/decisions"
 	evaluate | while read -r dev ip st d cc city lat lon kind rport bytes act lrtt; do
@@ -698,7 +720,10 @@ run_daemon() {
 		fi
 		# evita che le cache crescano senza limite
 		if [ $((_tick % 900)) -eq 0 ]; then
-			tail -n 5000 "$GEO_CACHE" > "$GEO_CACHE.new" && mv -f "$GEO_CACHE.new" "$GEO_CACHE"
+			# le ultime 5000 posizioni, piu' quelle degli host collegati ora
+			touch "$ACTIVE"
+			awk -v n="$(wc -l < "$GEO_CACHE")" 'FILENAME == ARGV[1] { use[$2] = 1; next }
+				FNR > n - 5000 || ($1 in use)' "$ACTIVE" "$GEO_CACHE" > "$GEO_CACHE.new" && mv -f "$GEO_CACHE.new" "$GEO_CACHE"
 			tail -n 500 "$PING_CACHE" > "$PING_CACHE.new" && mv -f "$PING_CACHE.new" "$PING_CACHE"
 			tail -n 500 "$LAT_CACHE" > "$LAT_CACHE.new" && mv -f "$LAT_CACHE.new" "$LAT_CACHE"
 		fi

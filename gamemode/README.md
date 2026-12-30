@@ -59,4 +59,4 @@ sh /jffs/addons/gamemode/gamemode.sh uninstall
 ```
 
 To check by hand: `tc -s class show dev eth0`, `tc -s class show dev br0`, `iptables -t mangle -L GAMEMODE -v -n`, `ipset list gm_flow`.
-Log: `grep GameMode /tmp/syslog.log`.
+Log: `grep GameMode /tmp/syslog.log`. At most 40 match lines are written about every 30 minutes; the page still lists every match in progress.

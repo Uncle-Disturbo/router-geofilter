@@ -54,7 +54,7 @@ It limits online matches to servers and players within a radius of your home.
 - **Table**: shows the last 10 connections; the CSV contains all of the last 10 minutes.
 - **Locate me**: places the house using the browser's GPS/Wi-Fi (only if you open the router
   interface over HTTPS), otherwise uses the estimated position of your Internet connection.
-- **Download CSV**: exports the detected connections and opens directly in Excel.
+- **Download CSV**: exports the detected connections and opens directly in Excel. Text that would be read as a formula gets an apostrophe in front.
 - **Filter mode**: blocks hosts outside the radius.
 - **Spectator mode**: shows on the map where servers and players are, without blocking anything.
 - **Ping Assist**: allows hosts outside the radius if their ping is below a threshold.
@@ -76,7 +76,8 @@ It limits online matches to servers and players within a radius of your home.
 ## How it works
 1. Every 2 seconds the router reads the active connections (`/proc/net/nf_conntrack`)
    of the filtered devices.
-2. New IPs are geolocated with ip-api.com (in batches of 100, max 15 requests per minute).
+2. New IPs are geolocated with ip-api.com (in batches of 100, max 15 requests per minute),
+   starting with the servers your device exchanges packets with.
 3. If a host is out of range, it goes into the `GeoFilterBlock` ipset for 1 hour. An `iptables`
    rule (chain `GEOFILTER` at the top of `FORWARD`) drops its traffic to and from the console.
 4. After a new block the Broadcom flow cache is flushed (`fc flush`), so hardware-accelerated

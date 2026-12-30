@@ -21,7 +21,7 @@
 #                    status | check | remount | on | auto | off
 # =====================================================================
 
-VERSION="1.0.15"
+VERSION="1.0.16"
 # GM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${GM_ADDON:-/jffs/addons/gamemode}"
 SCRIPT_PATH="$ADDON_DIR/gamemode.sh"
@@ -50,6 +50,7 @@ MIN_RATE=1500           # B/s: sotto questa velocita' un flusso UDP non e' una p
 MAX_RATE=150000         # B/s: sopra e' uno streaming o un download, non una partita
 MIN_DIR=200             # B/s minimi in ciascuna direzione (le partite parlano in tutte e due)
 FLOW_TIMEOUT=600        # s di vita di un server di gioco nella lista dopo l'ultimo pacchetto visto
+LOG_MAX=40              # righe "Partita" nel log tra uno svuotamento di seen e l'altro (circa 30 minuti)
 # Porte remote mai considerate partite dal rilevamento automatico:
 # VPN (OpenVPN, L2TP, IPsec, WireGuard), STUN/TURN, Zoom, Google Meet.
 AUTO_EXCLUDE="1194 1701 3478-3481 4500 5349 8801-8810 19302-19309 51820"
@@ -557,14 +558,15 @@ scan_flows() {
 	read -r CT_STALL 2>/dev/null < "$TMP_DIR/stall"; is_int "$CT_STALL" || CT_STALL=0
 	# Un solo awk prepara: i comandi per ipset (un solo "ipset restore" invece
 	# di un comando per server), il JSON per la pagina e i server nuovi da
-	# scrivere nel log (seen: quelli gia' scritti). first: quando e' comparsa
+	# scrivere nel log (seen: coppie dispositivo-server gia' scritte, al massimo
+	# LOG_MAX piu' quella dell'avviso di limite raggiunto). first: quando e' comparsa
 	# ogni partita ("chiave inizio ultima"), per ordinarle nella pagina; una
 	# partita sparita da meno di 120 s mantiene la sua ora di inizio.
 	[ -e "$TMP_DIR/first" ] || : > "$TMP_DIR/first"
 	awk -v t="$FLOW_TIMEOUT" -v rst="$TMP_DIR/ipset.rst" -v jsf="$TMP_DIR/flows.js" -v newf="$TMP_DIR/new" \
-	    -v now="$NOW" -v firstf="$TMP_DIR/first.new" '
-	BEGIN { printf "" > rst; printf "" > newf }
-	FILENAME == ARGV[1] { s[$0] = 1; next }
+	    -v now="$NOW" -v firstf="$TMP_DIR/first.new" -v seenf="$TMP_DIR/seen" -v lmax="$LOG_MAX" '
+	BEGIN { printf "" > rst; printf "" > newf; ns = 0 }
+	FILENAME == ARGV[1] { s[$0] = 1; ns++; next }
 	FILENAME == ARGV[2] { if (now - $3 <= 120) { fs[$1] = $2; ls[$1] = $3 } next }
 	{
 		k = $1 "|" $2 "|" $3 "|" $4
@@ -572,7 +574,11 @@ scan_flows() {
 		ls[k] = now
 		print "add gm_flow " $2 ",udp:" $3 " timeout " t > rst
 		printf "%s[\"%s\",\"%s\",%d,%d,%d,%d,\"%s\",%d]", (n++ ? "," : ""), $1, $2, $3, $4, $5, $6, $7, fs[k] > jsf
-		if (($7 == "auto" || $7 == "geofilter") && !(($2 " " $3) in s)) { s[$2 " " $3] = 1; print $1, $2, $3, $7 > newf }
+		if (($7 == "auto" || $7 == "geofilter") && ns <= lmax && !(($1 " " $2) in s)) {
+			s[$1 " " $2] = 1; print $1, $2 >> seenf
+			if (ns++ < lmax) print "Partita: " $1 " -> " $2 ":" $3 " (" $7 ")" > newf
+			else print "Partita: gia scritte " lmax " righe, le altre non vanno nel log per un massimo di circa 30 minuti" > newf
+		}
 	}
 	END {
 		print "" > jsf
@@ -586,10 +592,9 @@ scan_flows() {
 		LAST_GAME="$NOW"
 	fi
 	if [ -s "$TMP_DIR/new" ]; then
-		while read -r _d _p _rp _why; do
-			echo "$_p $_rp" >> "$TMP_DIR/seen"
-			log "Partita: $_d -> $_p:$_rp ($_why)"
-		done < "$TMP_DIR/new"
+		# come log(), ma con un solo logger per tutte le righe
+		[ -t 1 ] && sed 's/^/GameMode: /' "$TMP_DIR/new"
+		logger -t "GameMode" < "$TMP_DIR/new" 2>/dev/null
 	fi
 }
 

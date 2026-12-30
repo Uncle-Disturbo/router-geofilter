@@ -570,7 +570,14 @@ function downloadCSV() {
 	var now = Date.now();
 	/* separatore ";" per Excel in italiano, "," per Excel in inglese */
 	var sep = T(";", ",");
-	function cell(v) { v = (v === null || v === undefined) ? "" : String(v); return /[";,\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+	/* un testo che inizia con = + - @ (anche a larghezza intera) sarebbe letto come formula: la citta' arriva da
+	   ip-api via HTTP, quindi si mette un apostrofo davanti al segno. Vale anche dopo "," o ";", perche' il foglio
+	   puo' usare un separatore diverso da sep. I numeri (es. longitudine negativa) e "--" (paese non noto)
+	   restano invariati */
+	function cell(v) {
+		if (typeof v === "string" && v !== "--") v = v.replace(/((?:^|[;,\t\r\n])\s*)([=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/g, "$1'$2");
+		v = (v === null || v === undefined) ? "" : String(v); return /[";,\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+	}
 	function ts(ms) { var d = new Date(ms), p = function (n) { return (n < 10 ? "0" : "") + n; };
 		return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()); }
 	var lines = [(GF_EN

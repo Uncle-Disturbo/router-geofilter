@@ -9,7 +9,7 @@
 #                  status | check | remount | clear
 # =====================================================================
 
-VERSION="1.4.7"
+VERSION="1.4.8"
 # NM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${NM_ADDON:-/jffs/addons/netmon}"
 SCRIPT_PATH="$ADDON_DIR/netmon.sh"
@@ -358,7 +358,9 @@ device_name() {
 to_place() { echo "$1" | awk "$AWK_JSON"'{ print place($0) }'; }
 
 # citta' del server: dalla cache del Geo-Filter oppure una richiesta a ip-api.com
-# (in background, il risultato arriva a uno dei giri successivi)
+# (in background, il risultato arriva a uno dei giri successivi). La risposta
+# arriva in HTTP semplice e resta in RAM: dd ne legge al massimo 1024 byte (piu'
+# di una vera), poi curl si ferma da solo; i testi al massimo 128 caratteri.
 match_city() {
 	MATCH_CITY=""
 	[ -s "$GF_GEO" ] && MATCH_CITY="$(awk -v ip="$1" '$1 == ip && $5 != "?" { print $5 "," $4; exit }' "$GF_GEO")"
@@ -366,9 +368,9 @@ match_city() {
 	if [ -z "$MATCH_CITY" ] && [ ! -f "$TMP_DIR/city.$1" ]; then
 		touch "$TMP_DIR/city.$1"
 		(
-			curl -s -m 5 "http://ip-api.com/line/$1?fields=status,countryCode,city" 2>/dev/null |
+			curl -s -m 5 "http://ip-api.com/line/$1?fields=status,countryCode,city" 2>/dev/null | dd bs=1 count=1024 2>/dev/null |
 				awk 'NR == 1 && $0 != "success" { exit } NR == 2 { cc = $0 } NR == 3 { c = $0 }
-				     END { gsub(/[^A-Za-z0-9 ._-]/, "", c); gsub(/ /, "_", c); gsub(/[^A-Z]/, "", cc); if (c != "") print c "," cc }' \
+				     END { gsub(/[^A-Za-z0-9 ._-]/, "", c); gsub(/ /, "_", c); gsub(/[^A-Z]/, "", cc); if (c != "") print substr(c, 1, 128) "," substr(cc, 1, 2) }' \
 				> "$TMP_DIR/city.$1.new"
 			mv -f "$TMP_DIR/city.$1.new" "$TMP_DIR/city.$1"
 		) &
@@ -536,14 +538,15 @@ is_public() {
 # Posizione e rete di un IP pubblico per il traceroute (ip-api.com, in
 # background). In info.<ip> il frammento JSON ["Citta', CC","rete","ASn",lat,lon];
 # vuoto finche' la ricerca e' in corso o se e' fallita (si riprova dopo 10 minuti).
+# Risposta e testi con gli stessi limiti di match_city.
 ip_info() {
 	_f="$TMP_DIR/info.$1"
 	[ -f "$_f" ] && return 0
 	is_public "$1" || return 0
 	: > "$_f"
 	(
-		curl -s -m 5 "http://ip-api.com/line/$1?fields=status,countryCode,city,lat,lon,isp,org,as" 2>/dev/null | awk '
-			function s(x) { gsub(/[^A-Za-z0-9 .,()&+_-]/, "", x); return x }
+		curl -s -m 5 "http://ip-api.com/line/$1?fields=status,countryCode,city,lat,lon,isp,org,as" 2>/dev/null | dd bs=1 count=1024 2>/dev/null | awk '
+			function s(x) { gsub(/[^A-Za-z0-9 .,()&+_-]/, "", x); return substr(x, 1, 128) }
 			function n(x) { return x ~ /^-?[0-9]+(\.[0-9]+)?$/ ? x : "null" }
 			NR == 1 { if ($0 != "success") exit; ok = 1 }
 			NR == 2 { cc = $0 } NR == 3 { c = $0 } NR == 4 { la = $0 } NR == 5 { lo = $0 }
