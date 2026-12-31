@@ -1,6 +1,6 @@
 # Router add-ons for Asuswrt-Merlin
 
-Three NetDuma-style gaming add-ons for ASUS routers running **Asuswrt-Merlin** (tested on the GT-AX11000 Pro, RT-AX88U Pro and GT-BE98, see [Compatibility](#compatibility)).
+Three NetDuma-style gaming add-ons for ASUS routers running **Asuswrt-Merlin** (tested on the GT-AX11000 Pro, RT-AX88U Pro and GT-BE98, and Line Monitor also on the GT-AX6000: see [Compatibility](#compatibility)).
 Each add-on gets its own page in the router's web interface, under the **Traffic Analyzer** menu (under **Game** or **System Info** on routers, or in operation modes, that do not show it).
 
 | Add-on | What it does |
@@ -196,8 +196,11 @@ The add-ons have been tested on these routers:
 | ASUS GT-AX11000 Pro | Asuswrt-Merlin 3006.102.9 | the author |
 | ASUS RT-AX88U Pro | not reported | **Murley5175** on SNBForums |
 | ASUS GT-BE98 | REAPER 3006.102.10_Reaper_v4.5.0_BETA | **androidh60** on SNBForums |
+| ASUS GT-AX6000 (Line Monitor only) | 3006.102.10 | **Brl** on SNBForums |
 
 On the GT-BE98, `check` reported all three add-ons as compatible (Geo-Filter 1.9.3, Line Monitor 1.4.5, Game Mode 1.0.12). The only warning was IPv6, which the add-ons do not handle on any router. REAPER shows the pages in its own **Add-ons** menu.
+
+On the GT-AX6000, Line Monitor was reported to run smoothly. Geo-Filter and Game Mode have not been reported on that router yet.
 
 They are plain shell scripts with no compiled programs, and they read the network interfaces from the router settings, so they should also run on other ASUS routers with Asuswrt-Merlin. How well depends on the add-on:
 
@@ -394,7 +397,7 @@ The second command also deletes the Line Monitor history.
 ## Credits
 
 Thanks to the SNBForums members who tested the add-ons on their routers:
-**Murley5175** (RT-AX88U Pro) and **androidh60** (GT-BE98 with REAPER firmware).
+**Murley5175** (RT-AX88U Pro), **androidh60** (GT-BE98 with REAPER firmware) and **Brl** (GT-AX6000, Line Monitor).
 
 The look of the three pages (colours, sizes, cards, buttons and fields) comes from
 [Arteria](https://github.com/IfSugar/arteria) by Iva Antonova, a live traffic map for Asuswrt-Merlin,
