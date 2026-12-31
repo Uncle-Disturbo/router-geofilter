@@ -8,7 +8,7 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.9.7"
+VERSION="1.9.8"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).
@@ -148,6 +148,10 @@ int_setting() {
 }
 
 load_config() {
+	# scadenza delle connessioni UDP. cat e non read: read di BusyBox legge un byte alla
+	# volta, e i file di /proc/sys danno solo il primo ("1" invece di 180)
+	UDP_TMAX="$(cat /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null)"
+	case "$UDP_TMAX" in ''|*[!0-9]*) UDP_TMAX=180 ;; esac
 	CFG_ENABLED="$(setting enabled 0)"
 	CFG_MODE="$(setting mode filter)"
 	CFG_LAT="$(setting lat 45.4642)"
@@ -279,7 +283,6 @@ collect_active() {
 	: > "$ACTIVE"; : > "$TMP_DIR/overflow"
 	[ -n "$CFG_DEVICES" ] && [ "$GAME_OK" = "1" ] || return 0
 	_wan="$(nvram get wan0_ipaddr)"
-	_tmax=180; read -r _tmax 2>/dev/null < /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream
 	touch "$TMP_DIR/since"
 	: > "$TMP_DIR/since.new"
 	awk -v now="$(date +%s)" -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
@@ -381,7 +384,7 @@ collect_active() {
 			# chiave a larghezza fissa (sotto 2^31 per il %d di busybox): basta sort -r
 			print o sprintf("%09d%09d", (o == 2) ? b : w, (o == 2) ? w : 0), t, info[key], bytes[key] + 0, (key in active) ? 1 : 0, o
 		}
-	}' "$TMP_DIR/since" tmax="$_tmax" \
+	}' "$TMP_DIR/since" tmax="${UDP_TMAX:-180}" \
 		/proc/net/nf_conntrack 2>/dev/null | sort -r |
 	awk -v max="$MAX_INBOUND" -v since="$TMP_DIR/since.new" -v over="$TMP_DIR/overflow" '
 		{ print $3, $4, $2 > since }

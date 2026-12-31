@@ -18,7 +18,7 @@ The pages switch language automatically: **Italian** if the router's interface i
 
 ## What's new
 
-**Geo-Filter 1.9.7 · Line Monitor 1.4.9 · Game Mode 1.0.18** (31 December 2026)
+**Geo-Filter 1.9.8 · Line Monitor 1.4.9 · Game Mode 1.0.18** (31 December 2026)
 
 - **More security fixes** from the same AI security review.
 - **Geo-Filter under a flood**: hosts that call your device from outside are followed up to a limit, and the rest are held back until they are checked, instead of getting through. Servers your device contacts are never limited.
@@ -27,6 +27,7 @@ The pages switch language automatically: **Italian** if the router's interface i
 - **Line Monitor**: malformed location data can no longer break the page.
 - **Game Mode**: traffic that only arrives from the Internet no longer turns it on or keeps it on.
 - **Game Mode 1.0.18**: no longer turns on and off every minute and a half while you are in the game's menus.
+- **Geo-Filter 1.9.8**: tells active connections from idle ones correctly when it looks for the match server.
 
 Older versions: [Releases](https://github.com/Uncle-Disturbo/router-geofilter/releases). To update, see [Updating](#updating).
 
