@@ -21,7 +21,7 @@
 #                    status | check | remount | on | auto | off
 # =====================================================================
 
-VERSION="1.0.17"
+VERSION="1.0.18"
 # GM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${GM_ADDON:-/jffs/addons/gamemode}"
 SCRIPT_PATH="$ADDON_DIR/gamemode.sh"
@@ -171,7 +171,9 @@ load_env() {
 		*) WAN_IF="$(nvram get wan0_ifname 2>/dev/null)" ;;
 	esac
 	[ -n "$WAN_IF" ] || WAN_IF="eth0"
-	read -r UDP_TO 2>/dev/null < "$CT_UDP_TO"; is_int "$UDP_TO" || UDP_TO=180
+	# cat e non read: read di BusyBox legge un byte alla volta, e i file di /proc/sys danno
+	# solo il primo ("1" invece di 180). Ogni connessione ferma sembrava allora accelerata
+	UDP_TO="$(cat "$CT_UDP_TO" 2>/dev/null)"; is_int "$UDP_TO" || UDP_TO=180
 	find_speed
 }
 
