@@ -18,6 +18,10 @@ The pages switch language automatically: **Italian** if the router's interface i
 
 ## What's new
 
+**Geo-Filter 1.9.9 · Line Monitor 1.5.2 · Game Mode 1.0.19** (1 January 2027)
+
+- **Line Monitor, shorter tables**: the devices using the line and the lag events show 3 rows, and a scroll bar on the side shows the others. The lag events now go back to the last 50 instead of 15.
+
 **Geo-Filter 1.9.9 · Line Monitor 1.5.1 · Game Mode 1.0.19** (1 January 2027)
 
 - **Footer on every page**, as in Arteria: version, what the add-on does and how often, how long the last sample took and the router load.
@@ -185,7 +189,7 @@ All three add-ons run as **root** and start automatically at every boot.
 - It pings the ISP gateway, 1.1.1.1 (or the target you choose) and the match server once a second, or at the ping interval you choose.
 - When the match server does not answer ping, it runs a `traceroute` in the background (at most about once a day per server, or after 5 lost probes) and then measures the last hop that answers with a one-hop traceroute at each interval. It also runs a `traceroute` when you click the game server tile, and sends the hop IPs to ip-api.com to show their city and network.
 - It writes to JFFS about once an hour, plus once per lag event or match.
-- It sends the match server's IP to ip-api.com, only when Geo-Filter has not already located it.
+- It sends the match server's IP to ip-api.com to find its network (to recognise Valve's relays) and, when Geo-Filter has not already located it, its city.
 
 **Game Mode** (only while it is active)
 
