@@ -214,7 +214,7 @@ var NM_EN = {
 	s_gw: "ISP gateway", s_gw_h: "<b>auto</b> = first hop outside your home (if the router is behind a modem, the hop after the modem).",
 	s_thr: "Lag threshold", s_thr_u: "ms above idle ping",
 	s_ivl: "Ping interval", s_ivl_h: "How often to ping the gateway, the Internet and the game server. Longer intervals send less " +
-		"traffic but react later: a lag event opens after 3 high pings.",
+		"traffic but react later: a lag event opens after 3 high pings (5 for the game server).",
 	iv1: "every second", iv5: "every 5 seconds", iv30: "every 30 seconds", iv60: "every minute", iv120: "every 2 minutes",
 	tr_title: "Route to", tr_close: "Close", tr_hop: "IP &middot; location &middot; network",
 	s_speed: "Line speed", s_speed_h: "0 = estimated from the peak seen in the last 24 hours. Used to tell when the line is saturated.",
@@ -240,7 +240,8 @@ var NM_CAUSES = {
 	bloat_up:   { t: LT("Linea satura in upload", "Line saturated (upload)"), c: "#e74c3c" },
 	loss:       { t: LT("Connessione interrotta", "Connection lost"), c: "#c0392b" },
 	isp:        { t: LT("Rete del provider", "ISP network"), c: "#9b59b6" },
-	net:        { t: LT("Oltre il provider", "Beyond the ISP"), c: "#3498db" }
+	net:        { t: LT("Oltre il provider", "Beyond the ISP"), c: "#3498db" },
+	srv:        { t: LT("Verso il server di gioco", "Route to game server"), c: "#ff9f43" }
 };
 /* impostazioni: id del campo, chiave netmon_*, valore predefinito (gli stessi di setting() in netmon.sh) */
 var NM_FIELDS = [["nm_dev", "dev", ""], ["nm_target", "target", "1.1.1.1"], ["nm_gw", "gw", "auto"],
@@ -480,6 +481,14 @@ function hopNote(hop) {
 		LT("ultimo salto che risponde: ", "last hop that answers: ") + esc(hop) + "</span>";
 }
 
+/* relay di Valve (CS2, Dota 2...): il server vero sta dietro e dal router non si vede */
+function relayName() { return LT("relay Valve", "Valve relay"); }
+function relayNote() {
+	return "<br><span title='" + LT("Valve fa passare il gioco dai suoi relay (Steam Datagram Relay): il router vede il relay, non il server della partita. Ping e citt&agrave; sono quelli del relay.",
+		"Valve routes the game through its relays (Steam Datagram Relay): the router sees the relay, not the match server. Ping and city are the relay's.") + "'>" +
+		LT("ping e citt&agrave; del relay, non del server", "ping and city of the relay, not of the server") + "</span>";
+}
+
 /* Riquadro "Server partita": il server della partita; se blocca il ping, l'ultimo
    salto del percorso che risponde (m.hop, ping con "~"). Se non c'e' una partita
    o il salto non e' ancora noto, l'ultimo server giocato (s.last, pingato dal
@@ -495,10 +504,11 @@ function renderServerTile(s, sx, thr) {
 	if (m && (!m.noping || mh)) {
 		var v = lastPing(s.samples, 3, m.since);
 		val = msHop(v, mh); c = cls(v, sx.min, thr); ip = m.ip;
-		sub = esc(m.ip) + place(m) + " &middot; jitter " + f1(sx.jit, "ms") + gf + (mh ? hopNote(mh) : "");
+		if (m.relay) label = LT("Relay Valve", "Valve relay");
+		sub = esc(m.ip) + place(m) + " &middot; jitter " + f1(sx.jit, "ms") + gf + (m.relay ? relayNote() : "") + (mh ? hopNote(mh) : "");
 	} else if (L && (!m || L.ip !== m.ip)) {
 		var lh = hopIP(L.hop);
-		label += " &middot; " + LT("ultimo", "last");
+		label = (L.relay ? LT("Relay Valve", "Valve relay") : label) + " &middot; " + LT("ultimo", "last");
 		ip = m ? m.ip : L.ip;
 		if (L.hop === "?") val = "<small>" + LT("cerco il percorso&hellip;", "tracing the route&hellip;") + "</small>";
 		else if (L.hop === "-") {
@@ -507,9 +517,10 @@ function renderServerTile(s, sx, thr) {
 		}
 		else { val = msHop(L.rtt, lh); c = L.rtt === null ? "nm-n" : cls(L.rtt, 0, thr); }
 		sub = (m ? esc(m.ip) + mwait + "<br>" : "") +
-			esc(L.ip) + place(L) + LT(" &middot; partita ", " &middot; match ") + dayhm(L.end) + (L.hop === "-" ? lh : lh ? hopNote(lh) : "");
+			esc(L.ip) + place(L) + LT(" &middot; partita ", " &middot; match ") + dayhm(L.end) + (L.relay && L.hop !== "-" ? relayNote() : "") + (L.hop === "-" ? lh : lh ? hopNote(lh) : "");
 	} else if (m) {
 		val = "<small>" + (m.hop === "-" ? LT("non misurabile", "not measurable") : LT("non risponde al ping", "does not answer ping")) + "</small>"; ip = m.ip;
+		if (m.relay) label = LT("Relay Valve", "Valve relay");
 		sub = esc(m.ip) + place(m) + gf + "<br>" + (m.hop === "-" ? LT("non risponde al ping e nessun salto vicino a lui risponde", "does not answer ping, nor does any hop near it")
 			: LT("cerco il percorso&hellip;", "tracing the route&hellip;"));
 	} else {
@@ -612,9 +623,10 @@ function showTrace(ip, t, timedOut) {
 	var state;
 	if (t && t.done) {
 		var arrived = t.hops.some(function (h) { return h[1] === ip; });
-		state = arrived ? LT("Arrivato al server in ", "Reached the server in ") + t.hops.length + LT(" salti.", " hops.")
-			: LT("Il server non risponde al traceroute: l'ultimo salto visibile &egrave; il punto pi&ugrave; vicino che si pu&ograve; misurare.",
-				"The server does not answer traceroute: the last visible hop is the closest point that can be measured.") +
+		var who = di && di[2] === "AS32590" ? relayName() : "server";
+		state = arrived ? LT("Arrivato al " + who + " in ", "Reached the " + who + " in ") + t.hops.length + LT(" salti.", " hops.")
+			: LT("Il " + who + " non risponde al traceroute: l'ultimo salto visibile &egrave; il punto pi&ugrave; vicino che si pu&ograve; misurare.",
+				"The " + who + " does not answer traceroute: the last visible hop is the closest point that can be measured.") +
 				(hops.length && !hops[hops.length - 1][1] && hops.length < 20 ? LT(" Fermato dopo 5 salti senza risposta.", " Stopped after 5 hops without an answer.") : "");
 	} else if (timedOut) {
 		state = LT("Nessuna risposta dal router entro 45 s: forse &egrave; gi&agrave; in corso un altro traceroute. Riprova tra poco.",
@@ -652,6 +664,8 @@ function render(s) {
 		: LT("LAG IN CORSO", "LAG NOW") + ": ping " + s.bloat.base + " &rarr; " + s.bloat.peak + " ms") + LT(" da ", " for ") + dur(s.time - s.bloat.since) + "</span>";
 	else if (s.enabled && alive && pi !== null && pi < 0) badges += " <span class='nm-stat nm-warn'>" + LT("Internet non risponde", "Internet not answering") + "</span>";
 	else if (s.enabled && alive) badges += " <span class='nm-stat nm-ok'>" + LT("Linea stabile", "Line stable") + "</span>";
+	if (s.route) badges += " <span class='nm-stat nm-bad'>&#9888; " + LT("LAG VERSO IL SERVER", "LAG TO THE SERVER") + ": ping " + s.route.base + " &rarr; " + s.route.peak + " ms" +
+		LT(" da ", " for ") + dur(s.time - s.route.since) + "</span>";
 	if (s.match) badges += " <span class='nm-stat nm-game'>&#127918; " + LT("In partita da ", "In a match for ") + dur(s.time - s.match.since) + "</span>";
 	el("nm_daemon").innerHTML = badges;
 
@@ -788,7 +802,8 @@ function renderEvents(s) {
 	var tb = el("nm_events");
 	if (!s.events.length) { tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessun evento di lag registrato", "No lag events recorded") + "</td></tr>"; return; }
 	tb.innerHTML = s.events.slice(-15).reverse().map(function (e) {
-		return "<tr><td>" + dayhm(e[0]) + "</td><td>" + dur(e[1] - e[0]) + "</td><td>" + (e[2] ? e[3] + " &rarr; <b>" + e[2] + "</b> ms" : e[3] + " ms &rarr; <b>" + LT("perso", "lost") + "</b>") + "</td>" +
+		return "<tr><td>" + dayhm(e[0]) + "</td><td>" + dur(e[1] - e[0]) + "</td><td>" + (e[2] ? e[3] + " &rarr; <b>" + e[2] + "</b> ms" : e[3] + " ms &rarr; <b>" + LT("perso", "lost") + "</b>") +
+			(e[8] === "srv" ? sub(LT("verso il server", "to the server")) : "") + "</td>" +
 			"<td>" + (e[5] ? e[5] + " &rarr; " + e[4] + " ms" : "&ndash;") + "</td><td>" + causePill(e[8]) + "</td>" +
 			"<td>" + mbps(e[6]) + " / " + mbps(e[7]) + "</td><td>" + (e[10] ? devName(e[10], e[11]) : "&ndash;") + "</td>" +
 			"<td>" + (e[9] ? "&#127918;" : "") + "</td></tr>";
@@ -813,7 +828,7 @@ function renderMatches(s) {
 	if (!s.matches.length) { el("nm_matches_n").innerHTML = ""; tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessuna partita registrata (servono il dispositivo da gioco e almeno 1 minuto di partita)",
 		"No matches recorded (needs the gaming device and at least 1 minute of play)") + "</td></tr>"; return; }
 	tb.innerHTML = s.matches.slice().reverse().map(function (m) {
-		return "<tr><td>" + dayhm(m[0]) + "</td><td>" + dur(m[1] - m[0]) + "</td><td>" + esc(m[2]) + (m[3] ? sub(m[3]) : "") + "</td>" +
+		return "<tr><td>" + dayhm(m[0]) + "</td><td>" + dur(m[1] - m[0]) + "</td><td>" + esc(m[2]) + (m[3] || m[12] ? sub([m[3], m[12] ? relayName() : ""].filter(Boolean).join(" · ")) : "") + "</td>" +
 			"<td>" + (m[4] !== null && m[11] ? "<b title='" + LT("Il server blocca il ping: valori misurati sull'ultimo salto del percorso che risponde (", "The server blocks ping: values measured on the last hop of the route that answers (") +
 				esc(m[11]) + ")'>~" + Math.round(m[4]) + " ms</b>" : m[4] === null ? "<span title='" + LT("Il server blocca il ping: la latenza verso di lui non si pu&ograve; misurare. Ping verso Internet durante la partita: ",
 				"The server blocks ping, so its latency cannot be measured. Internet ping during the match: ") +
@@ -849,6 +864,11 @@ function renderAdvice(s) {
 			"Ping already rises at the <b>ISP gateway</b> while your line is not full: the ISP network is congested (often in the evening). ");
 		html += LT("In casa non si pu&ograve; correggere: controlla nel profilo orario qui sotto quando succede e, se &egrave; frequente, segnalalo al provider.",
 			"This cannot be fixed at home: check the hourly profile below to see when it happens and, if it is frequent, report it to your ISP.");
+	} else if (top === "srv") {
+		html += LT("La linea va bene: sale solo il ping verso il <b>server di gioco</b>. Il problema &egrave; sul percorso verso quel server o sul server stesso. ",
+			"Your line is fine: only the ping to the <b>game server</b> rises. The problem is on the route to that server, or on the server itself. ");
+		html += LT("In casa non si pu&ograve; correggere: se succede spesso, prova un'altra regione di gioco o un instradamento diverso (VPN solo per il gioco).",
+			"This cannot be fixed at home: if it happens often, try another game region or a different route (a VPN used only for game traffic).");
 	} else {
 		html += LT("Il gateway del provider resta stabile ma il ping verso Internet sale: il problema &egrave; <b>oltre il provider</b> (percorso verso i server). ",
 			"The ISP gateway stays stable but the Internet ping rises: the problem is <b>beyond the ISP</b> (the route to the servers). ");
@@ -986,6 +1006,7 @@ function downloadCSV1h() {
 		if (!sm.length) { alert(LT("Nessun dato ancora", "No data yet")); return; }
 		var t1 = sm[sm.length - 1][0], ev = st ? st.events.slice() : [];
 		if (st && st.bloat) ev.push([st.bloat.since, t1 + 1]);
+		if (st && st.route) ev.push([st.route.since, t1 + 1]);
 		var lost = LT("perso", "lost");
 		function ping(v) { return v === null ? "" : (v < 0 ? lost : csvNum(v)); }
 		var rows = sm.filter(function (r) { return r[0] > t1 - 3600; }).map(function (r) {
@@ -1189,7 +1210,7 @@ il router registra un <b>evento di lag</b>, ne indica la causa e il dispositivo 
 			<option value="120" data-t="iv120">ogni 2 minuti</option>
 		</select>
 		<div class="nm-legend" data-t="s_ivl_h">Ogni quanto fare il ping a gateway, Internet e server della partita. Con intervalli lunghi il
-		router manda meno traffico ma si accorge dei lag pi&ugrave; tardi: un evento di lag inizia dopo 3 ping alti.</div></td>
+		router manda meno traffico ma si accorge dei lag pi&ugrave; tardi: un evento di lag inizia dopo 3 ping alti (5 per il server di gioco).</div></td>
 </tr>
 </table>
 <div class="apply_gen">

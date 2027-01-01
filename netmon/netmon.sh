@@ -9,7 +9,7 @@
 #                  status | check | remount | clear
 # =====================================================================
 
-VERSION="1.4.9"
+VERSION="1.5.0"
 # NM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${NM_ADDON:-/jffs/addons/netmon}"
 SCRIPT_PATH="$ADDON_DIR/netmon.sh"
@@ -28,7 +28,8 @@ SAMPLES="$TMP_DIR/samples"   # t gw inet match rx_kbps tx_kbps
 MINUTES="$TMP_DIR/minutes"   # t gwmin gwavg inmin inavg inmax injit inloss mtavg mtjit mtloss rxavg txavg rxmax txmax
 TALKERS="$TMP_DIR/talkers"   # ip down_Bps up_Bps (i primi 8)
 EVENTS="$DATA_DIR/events"    # start end peak base gwpeak gwbase rxmax txmax cause game talker_ip talker_name
-MATCHES="$DATA_DIR/matches"  # start end ip city mtavg mtmin mtmax mtjit mtloss inavg events hop
+                             # causa "srv": peak e base sono i ping verso il server della partita
+MATCHES="$DATA_DIR/matches"  # start end ip city mtavg mtmin mtmax mtjit mtloss inavg events hop relay
 HOURLY="$DATA_DIR/hourly"    # hour_start inavg inmax injit inloss mtavg mtjit events rxavg txavg
 PID_FILE="$TMP_DIR/daemon.pid"
 RELOAD_FLAG="$TMP_DIR/reload"
@@ -44,6 +45,10 @@ MATCH_MIN_SECS=60       # partite piu' brevi non finiscono nello storico
 SAT_PCT=60              # % della linea oltre cui un lag e' "linea satura" (bufferbloat)
 BAD_N=3                 # ping alti o persi consecutivi che aprono un evento di lag
 GOOD_N=5                # ping normali consecutivi che lo chiudono
+ROUTE_BAD_N=5           # come BAD_N, per il percorso verso il server della partita: di piu'
+                        # perche' i salti di dorsale e i server ogni tanto rispondono tardi
+ROUTE_WARM=5            # misure al server prima di fidarsi del suo ping minimo
+VALVE_AS="AS32590"      # rete di Valve: i suoi server di gioco sono relay (Steam Datagram Relay)
 HOP_FAILS=20            # misure di fila senza risposta dal salto prima di cercarne un altro
 TRACE_GAP=5             # traceroute della pagina: salti muti di fila prima di fermarsi
                         # (i router di dorsale limitano le risposte: ~1 su 2 va a vuoto)
@@ -379,6 +384,16 @@ match_city() {
 	[ -n "$MATCH_CITY" ] && MATCH_PLACE="$(to_place "$MATCH_CITY")"
 }
 
+# Il server e' un relay di Valve (CS2, Dota 2...)? Il server vero sta dietro e da
+# qui non si vede. Si riconosce dalla rete (AS) in info.<ip>: MATCH_RELAY = 1, 0
+# o "" finche' non si sa (la ricerca arriva a uno dei giri successivi).
+match_relay() {
+	ip_info "$1"
+	[ -s "$TMP_DIR/info.$1" ] || return 0
+	read -r _l < "$TMP_DIR/info.$1"
+	case "$_l" in *"\",\"$VALVE_AS\","*) MATCH_RELAY=1 ;; *) MATCH_RELAY=0 ;; esac
+}
+
 # Server della partita: quello marcato dal Geo-Filter (se attivo), altrimenti
 # il flusso UDP con piu' traffico del dispositivo da gioco.
 # Geo-Filter, /tmp/geofilter/hosts: $1 ip, $4 dispositivo, $10 ultima volta visto, $11 tipo
@@ -392,12 +407,14 @@ update_match() {
 	if [ -n "$_ip" ]; then
 		if [ "$_ip" != "$MATCH_IP" ]; then
 			finish_match
-			MATCH_IP="$_ip"; MATCH_SINCE="$NOW"; MATCH_PINGOK=0; MATCH_TRIES=0; MATCH_CITY=""; MATCH_HOP=""; MATCH_HFAIL=0
+			MATCH_IP="$_ip"; MATCH_SINCE="$NOW"; MATCH_PINGOK=0; MATCH_TRIES=0; MATCH_CITY=""; MATCH_HOP=""; MATCH_HFAIL=0; MATCH_RELAY=""
+			route_reset
 			rm -f "$TMP_DIR/h.mt"      # misura al salto della partita precedente
 			log "Partita rilevata: server $_ip ($_src)"
 		fi
 		MATCH_SRC="$_src"; MATCH_SEEN="$NOW"
 		[ -n "$MATCH_CITY" ] || match_city "$_ip"
+		[ -n "$MATCH_RELAY" ] || match_relay "$_ip"
 		# server che blocca il ping: salto da cercare ("") o ricerca fallita da
 		# riprovare ("-": il file sparisce dopo 10 minuti)
 		if match_noping; then
@@ -418,16 +435,17 @@ update_match() {
 }
 
 # Dopo un riavvio: l'ultimo server dello storico partite (MATCHES: $2 fine,
-# $3 ip, $4 citta', $5 ping medio o "-" se mai misurato, $12 salto misurato).
+# $3 ip, $4 citta', $5 ping medio o "-" se mai misurato, $12 salto misurato, $13 relay).
 # LAST_HOP: "" = risponde lui al ping, IP@TTL = ultimo salto che risponde,
 # "?" = da cercare, "-" = nessun salto risponde
 load_last_server() {
-	LAST_IP=""; LAST_HOP=""; LAST_PLACE="null"; LAST_END=0
+	LAST_IP=""; LAST_HOP=""; LAST_PLACE="null"; LAST_END=0; LAST_RELAY=0
 	# shellcheck disable=SC2046
-	set -- $(tail -n 1 "$MATCHES" 2>/dev/null | awk '{ print $2, $3, $4, $5, ($12 == "" ? "-" : $12) }')
+	set -- $(tail -n 1 "$MATCHES" 2>/dev/null | awk '{ print $2, $3, $4, $5, ($12 == "" ? "-" : $12), $13 }')
 	is_ip "$2" || return 0
 	LAST_END="$1"; LAST_IP="$2"
 	LAST_PLACE="$(to_place "$3")"
+	[ "$6" = "valve" ] && LAST_RELAY=1
 	# salto: si ricerca (un traceroute dopo l'avvio) se non e' gia' in memoria:
 	# quello salvato potrebbe essere di un percorso cambiato o non piu' valido
 	if hop_ok "$5" || is_ip "$5" || [ "$4" = "-" ]; then
@@ -626,6 +644,8 @@ do_trace() {
 # Chiude la partita in corso e la salva nello storico (se e' durata abbastanza)
 finish_match() {
 	[ -n "$MATCH_IP" ] || return 0
+	route_finish         # prima di contare gli eventi della partita
+	R_MT="x"             # la misura di questo giro era del server vecchio
 	_s="$MATCH_SINCE"; _e="$MATCH_SEEN"
 	# ultimo server (anche partite brevi): il riquadro lo mostra quando non c'e'
 	# una partita o quando il server nuovo non si riesce ancora a misurare
@@ -636,19 +656,20 @@ finish_match() {
 	elif match_noping; then _lh="${MATCH_HOP:-?}"
 	fi
 	if [ "$_lh" != "none" ]; then
-		LAST_IP="$MATCH_IP"; LAST_HOP="$_lh"; LAST_PLACE="$MATCH_PLACE"; LAST_END="$_e"; R_LT="x"; LT_TIME=0; LT_HFAIL=0
+		LAST_IP="$MATCH_IP"; LAST_HOP="$_lh"; LAST_PLACE="$MATCH_PLACE"; LAST_END="$_e"; LAST_RELAY="${MATCH_RELAY:-0}"; R_LT="x"; LT_TIME=0; LT_HFAIL=0
 	fi
 	if [ $((_e - _s)) -ge "$MATCH_MIN_SECS" ]; then
-		awk -v s="$_s" -v e="$_e" -v ip="$MATCH_IP" -v city="${MATCH_CITY:-?}" -v hop="$_hop" "$AWK_STATS"'
+		_rl="-"; [ "$MATCH_RELAY" = "1" ] && _rl="valve"
+		awk -v s="$_s" -v e="$_e" -v ip="$MATCH_IP" -v city="${MATCH_CITY:-?}" -v hop="$_hop" -v relay="$_rl" "$AWK_STATS"'
 		FILENAME == ARGV[1] { if ($1 >= s && $1 <= e) ev++; next }
 		$1 >= s && $1 <= e { acc(0, $4); acc(1, $3) }
-		END { printf "%d %d %s %s %s %s %s %s %s %s %d %s\n", s, e, ip, city, avg(0), vmin(0), vmax(0), jit(0), loss(0), avg(1), ev + 0, hop }
+		END { printf "%d %d %s %s %s %s %s %s %s %s %d %s %s\n", s, e, ip, city, avg(0), vmin(0), vmax(0), jit(0), loss(0), avg(1), ev + 0, hop, relay }
 		' "$EVENTS" "$SAMPLES" >> "$MATCHES"
 		trim_file "$MATCHES" "$KEEP_MATCHES"
 		build_matches_js
 		log "Partita finita: server $MATCH_IP, $(((_e - _s) / 60)) min"
 	fi
-	MATCH_IP=""; MATCH_CITY=""; MATCH_PLACE="null"; MATCH_SRC=""; MATCH_SINCE=0; MATCH_HOP=""
+	MATCH_IP=""; MATCH_CITY=""; MATCH_PLACE="null"; MATCH_SRC=""; MATCH_SINCE=0; MATCH_HOP=""; MATCH_RELAY=""
 }
 
 # ---------------------------------------------------------------------
@@ -730,6 +751,75 @@ end_event() {
 }
 
 # ---------------------------------------------------------------------
+#  Lag solo verso il server della partita (causa "srv")
+# ---------------------------------------------------------------------
+# Internet va bene ma il ping al server (o al suo salto) sale: il problema e' sul
+# percorso verso quel server. Un evento a parte, con regole piu' prudenti:
+#  - base = ping minimo verso questo server in questa partita (RT_BASE); se cambia
+#    il salto misurato si riparte da zero, i due ping non sono confrontabili;
+#  - dal ping al server si toglie l'aumento del ping Internet: se salgono insieme e'
+#    la linea, e ci pensa bloat_check. Con un ping Internet cattivo non si conta
+#    nulla e un evento della linea chiude questo;
+#  - un salto che tace ("x") non dice nulla; un ping perso dal server conta.
+route_reset() { RT_HOP="$MATCH_HOP"; RT_N=0; RT_BASE=0; RT_OPEN=0; RT_RUN=0; RT_GOOD=0; }
+
+route_lost() { [ $((RT_LOST * 2)) -ge "$RT_BAD" ]; }
+
+route_check() {
+	[ -n "$MATCH_IP" ] || return 0
+	[ "$MATCH_HOP" = "$RT_HOP" ] || { route_end "$RT_LAST"; route_reset; }
+	if [ "$BLOAT" = "1" ]; then route_end "$RT_LAST"; RT_RUN=0; return 0; fi
+	[ "$BAD" = "0" ] || return 0
+	_v=0; _lost=0
+	case "$R_MT" in
+		x|'') return 0 ;;
+		-) _lost=1 ;;
+		*) _v="${R_MT%.*}"
+			{ [ "$RT_N" = "0" ] || [ "$_v" -lt "$RT_BASE" ]; } && RT_BASE="$_v"
+			RT_N=$((RT_N + 1)) ;;
+	esac
+	[ "$RT_N" -gt "$ROUTE_WARM" ] || return 0
+	_up=0
+	case "$R_IN" in x|-|'') ;; *) [ "$BASE_IN" -gt 0 ] && _up=$((${R_IN%.*} - BASE_IN)) ;; esac
+	[ "$_up" -gt 0 ] || _up=0
+	if [ "$_lost" = "1" ] || [ $((_v - _up)) -gt $((RT_BASE + CFG_THR)) ]; then
+		RT_RUN=$((RT_RUN + 1)); RT_GOOD=0; RT_LAST="$NOW"
+		[ "$RT_OPEN" = "0" ] && [ "$RT_RUN" = "1" ] && {
+			RT_START="$NOW"; RT_BAD=0; RT_LOST=0; RT_PEAK=0; RT_GWPEAK=0; RT_RX=0; RT_TX=0; RT_EVBASE="$RT_BASE"; }
+		RT_BAD=$((RT_BAD + 1)); RT_LOST=$((RT_LOST + _lost))
+		[ "$_v" -gt "$RT_PEAK" ] && RT_PEAK="$_v"      # solo i ping cattivi: 0 = tutti persi
+		[ "$RT_RUN" -ge "$ROUTE_BAD_N" ] && RT_OPEN=1
+	else
+		RT_GOOD=$((RT_GOOD + 1)); RT_RUN=0
+		[ "$RT_GOOD" -ge "$GOOD_N" ] && route_end "$NOW"
+	fi
+	{ [ "$RT_OPEN" = "1" ] || [ "$RT_RUN" -gt 0 ]; } || return 0
+	case "$R_GW" in x|-|'') ;; *) [ "${R_GW%.*}" -gt "$RT_GWPEAK" ] && RT_GWPEAK="${R_GW%.*}" ;; esac
+	[ "$RXK" -gt "$RT_RX" ] && RT_RX="$RXK"
+	[ "$TXK" -gt "$RT_TX" ] && RT_TX="$TXK"
+	return 0
+}
+
+# Chiude e salva l'evento aperto, se c'e'. $1 = fine
+route_end() {
+	[ "$RT_OPEN" = "1" ] || return 0
+	RT_OPEN=0; RT_RUN=0
+	echo "$RT_START $1 $RT_PEAK $RT_EVBASE $RT_GWPEAK $BASE_GW $RT_RX $RT_TX srv 1 - -" >> "$EVENTS"
+	trim_file "$EVENTS" "$KEEP_EVENTS"
+	build_events_js
+	log "Lag verso il server $MATCH_IP: ping ${RT_EVBASE}->${RT_PEAK} ms per $(($1 - RT_START)) s, ping persi $RT_LOST su $RT_BAD"
+}
+
+# Fine partita con un evento aperto: vale solo fino all'ultimo traffico di gioco. Se
+# erano ping persi non si salva: di solito e' il server che si e' spento.
+route_finish() {
+	[ "$RT_OPEN" = "1" ] || return 0
+	if route_lost || [ "$RT_START" -ge "$MATCH_SEEN" ]; then RT_OPEN=0; return 0; fi
+	_x="$RT_LAST"; [ "$_x" -gt "$MATCH_SEEN" ] && _x="$MATCH_SEEN"
+	route_end "$_x"
+}
+
+# ---------------------------------------------------------------------
 #  Aggregati per minuto e per ora
 # ---------------------------------------------------------------------
 aggregate_minute() {
@@ -753,7 +843,8 @@ aggregate_hour() {
 	[ "$1" -gt 1600000000 ] || return 0      # orologio non ancora sincronizzato
 	awk -v s="$1" -v e="$(($1 + 3600))" '
 	function f(a, c) { return c ? sprintf("%.1f", a / c) : "-" }
-	FILENAME == ARGV[1] { if ($1 >= s && $1 < e) ev++; next }
+	# gli eventi "srv" riguardano un server di gioco, non la linea: fuori dal profilo orario
+	FILENAME == ARGV[1] { if ($1 >= s && $1 < e && $9 != "srv") ev++; next }
 	$1 >= s && $1 < e {
 		n++
 		if ($5 != "-") { ia += $5; ic++ }
@@ -798,7 +889,7 @@ build_events_js() {
 
 build_matches_js() {
 	JS_MATCHES="$(tail -n 50 "$MATCHES" | awk "$AWK_JSON"'
-	{ printf "%s[%d,%d,\"%s\",%s,%s,%s,%s,%s,%s,%s,%d,%s]", (NR > 1 ? "," : ""), $1, $2, $3, place($4), num($5), num($6), num($7), num($8), num($9), num($10), $11, str(hop($12)) }')"
+	{ printf "%s[%d,%d,\"%s\",%s,%s,%s,%s,%s,%s,%s,%d,%s,%d]", (NR > 1 ? "," : ""), $1, $2, $3, place($4), num($5), num($6), num($7), num($8), num($9), num($10), $11, str(hop($12)), ($13 == "valve") }')"
 }
 
 build_devices_js() {
@@ -817,15 +908,15 @@ write_status() {
 			# nessuna risposta dopo NOPING_N tentativi: il server blocca l'ICMP
 			_np=0; match_noping && _np=1
 			# hop: IP del salto misurato, "-" se nessun salto risponde, "" se da cercare
-			printf '"match":{"ip":"%s","city":%s,"src":"%s","since":%s,"noping":%s,"hop":"%s"},' \
-				"$MATCH_IP" "$MATCH_PLACE" "$MATCH_SRC" "$MATCH_SINCE" "$_np" "${MATCH_HOP%@*}"
+			printf '"match":{"ip":"%s","city":%s,"src":"%s","since":%s,"noping":%s,"hop":"%s","relay":%s},' \
+				"$MATCH_IP" "$MATCH_PLACE" "$MATCH_SRC" "$MATCH_SINCE" "$_np" "${MATCH_HOP%@*}" "${MATCH_RELAY:-0}"
 		else
 			printf '"match":null,'
 		fi
 		if [ -n "$LAST_IP" ]; then
 			case "$R_LT" in -) _lr=-1 ;; [0-9]*) _lr="$R_LT" ;; *) _lr=null ;; esac
-			printf '"last":{"ip":"%s","city":%s,"end":%s,"rtt":%s,"hop":"%s"},' \
-				"$LAST_IP" "${LAST_PLACE:-null}" "${LAST_END:-0}" "$_lr" "${LAST_HOP%@*}"
+			printf '"last":{"ip":"%s","city":%s,"end":%s,"rtt":%s,"hop":"%s","relay":%s},' \
+				"$LAST_IP" "${LAST_PLACE:-null}" "${LAST_END:-0}" "$_lr" "${LAST_HOP%@*}" "${LAST_RELAY:-0}"
 		else
 			printf '"last":null,'
 		fi
@@ -835,6 +926,12 @@ write_status() {
 			printf '"bloat":{"since":%s,"peak":%s,"base":%s,"lost":%s},' "$EV_START" "$EV_PEAK" "$EV_BASE" "$_el"
 		else
 			printf '"bloat":null,'
+		fi
+		# lag solo verso il server; i ping persi non si annunciano: a fine partita il server tace
+		if [ "$RT_OPEN" = "1" ] && ! route_lost; then
+			printf '"route":{"since":%s,"peak":%s,"base":%s},' "$RT_START" "$RT_PEAK" "$RT_EVBASE"
+		else
+			printf '"route":null,'
 		fi
 		printf '"samples":['
 		tail -n 300 "$SAMPLES" | awk "$AWK_JSON"'{ printf "%s[%d,%s,%s,%s,%d,%d]", (NR > 1 ? "," : ""), $1, rtt($2), rtt($3), rtt($4), $5, $6 }'
@@ -979,6 +1076,7 @@ cycle() {
 		esac
 	fi
 	bloat_check
+	route_check
 	if [ $((TICK % 30)) -eq 0 ]; then
 		update_baseline
 		build_devices_js       # nuovi dispositivi in rete: nomi entro 30 s
@@ -1034,7 +1132,8 @@ run_daemon() {
 	reconfigure
 	read_wan_bytes; PREV_RX="$RX"; PREV_TX="$TX"; PREV_UPCS="$UPCS"
 	TICK=0; BLOAT=0; BAD=0; GOOD=0; BASE_GW=0; BASE_IN=0; TOP_TALKER=""; CT_MATCH=""; CT_PREV_UP=0
-	MATCH_IP=""; MATCH_SEEN=0; MATCH_SINCE=0; MATCH_CITY=""; MATCH_PLACE="null"; MATCH_SRC=""; MATCH_PINGOK=0; MATCH_TRIES=0; MATCH_HOP=""; MATCH_HFAIL=0
+	MATCH_IP=""; MATCH_SEEN=0; MATCH_SINCE=0; MATCH_CITY=""; MATCH_PLACE="null"; MATCH_SRC=""; MATCH_PINGOK=0; MATCH_TRIES=0; MATCH_HOP=""; MATCH_HFAIL=0; MATCH_RELAY=""
+	route_reset
 	LAST_PING=0; R_LT="x"; LT_TIME=0; LT_HFAIL=0
 	load_last_server
 	NOW=$(date +%s); LAST_MIN=0; LAST_HOUR=$((NOW / 3600))

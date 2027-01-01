@@ -13,6 +13,8 @@ It tells you **when** ping rises, **by how much**, **why** and **who** in the ho
   measures the **last hop of the route that answers traceroute** instead (value shown with `~`).
   When there is no match it shows the **last server played**, with its live ping (or its hop's),
   city and when the match was.
+  If the server belongs to Valve's network (CS2, Dota 2) the tile says **Valve relay**: Valve routes
+  its games through relays, so the ping and the city are the relay's, not the match server's.
   **Click the tile** to open a traceroute to the server: the hops appear one at a time, with
   their ping, location, network and AS number (from ip-api.com, cached for a day), and the
   server's own location and network in the title. Geo-IP databases often place backbone routers
@@ -32,6 +34,7 @@ It tells you **when** ping rises, **by how much**, **why** and **who** in the ho
   | Line saturated (download / upload) | The line was full (≥ 60%): this is **bufferbloat**. Fix it at home with a bandwidth limiter (QoS/CAKE) or Game Mode. |
   | ISP network | Ping already rises at the ISP gateway while the line is not full: the ISP is congested. |
   | Beyond the ISP | The gateway is stable but the Internet is not: the problem is on the route to the servers. |
+  | Route to game server | The Internet is fine, but the ping to the match server rises: the problem is on the route to that server, or on the server. The ping shown is the one to the server (or to its hop). |
 - **Diagnosis of the last 24 hours**: summary of the events with the most frequent cause and a suggestion.
 - **Matches**: start, duration, server (with city), average/min/max ping, jitter, lost packets and lag
   during the match. A match is saved if it lasts at least 1 minute. The table shows the last
@@ -57,7 +60,8 @@ point. SSH commands and log messages stay in Italian.
   default every second) the router pings the ISP gateway, the Internet and the match server
   (or the last reachable server). The interval applies to all of these checks; between pings the
   values are "not measured", and the charts join the measured points. Longer intervals send less
-  traffic but react later: a lag event opens after 3 high pings, so after about 90 s at 30 s.
+  traffic but react later: a lag event opens after 3 high pings, so after about 90 s at 30 s
+  (5 for the route to the game server).
 - Every second it reads the bytes of the WAN interface (`/sys/class/net/<wan>/statistics`).
 - Every 5 seconds it reads the connections (`/proc/net/nf_conntrack`) to compute each
   device's traffic and find the match server.
@@ -66,6 +70,13 @@ point. SSH commands and log messages stay in Italian.
   to a remote port ≥ 1024 (this excludes DNS, NTP, QUIC/443 and other standard services).
 - **Baseline**: the lowest ping of the last hour. A lag event starts after 3 consecutive pings above
   *baseline + threshold* (30 ms by default) or lost, and ends after 5 normal pings.
+- **Route to game server**: during a match the server's ping (or its hop's) has its own baseline, the
+  lowest ping to that server in that match. An event starts after 5 measurements in a row above
+  *baseline + threshold*, or lost, while the Internet ping is good, and ends after 5 normal ones. Any rise
+  of the Internet ping is subtracted first: if both rise together it is the line, and only the line's event is
+  recorded. Hops that do not answer are ignored. Lost pings at the end of a match are not
+  recorded, because the server has usually just shut down. These events are not counted in
+  *When the line is worst*.
 - **ISP gateway (auto)**: if the router has a public IP it is the WAN gateway; if it is behind a
   modem (private WAN IP) it is the hop after the modem in the traceroute.
 - Data in RAM (`/tmp/netmon`): last 2 hours per second and 24 hours per minute.
@@ -113,7 +124,7 @@ if you know it, the **line speed**, then click **Apply**.
 - The "estimated" speed is the maximum seen in the last 24 hours: until you have filled the
   line, the usage percentage looks higher than it really is. Better to enter the real speed.
 - LAN read from `lan_ipaddr`/`lan_netmask`; IPv4 only.
-- The match server's IP is sent to ip-api.com to find its city, only if
-  Geo-Filter has not already found it.
+- The match server's IP is sent to ip-api.com to find its network (to recognise Valve's relays) and,
+  if Geo-Filter has not already found it, its city.
 - It reads Geo-Filter's `/tmp/geofilter/hosts` (fields: IP, device, last seen,
   type `match`). If that format changes in the future, the monitor uses its own detection.
