@@ -16,6 +16,7 @@ It limits online matches to servers and players within a radius of your home.
     Xbox Teredo 3544) are not filtered, otherwise they would be blocked as distant servers.
     Valorant, EA FC and Rocket League use wide ranges, so other UDP apps on the device that use
     those ports (e.g. Zoom 8801-8810) can be blocked if their server is out of range.
+    In CS2 official matchmaking only Valve's relays are visible, not the game servers: see [Limits](../README.md#limits).
     For games with dedicated servers only the remote port counts, so other apps on the device
     that happen to use a local port in that range are not touched.
   - *All games*: all UDP traffic of the device, as in the first version.

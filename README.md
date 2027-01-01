@@ -389,6 +389,7 @@ The second command also deletes the Line Monitor history.
 ## Limits
 
 - IPv4 only, and only the first WAN with dual WAN (see [Compatibility](#compatibility)).
+- **CS2 official matchmaking** goes through Valve's relays (Steam Datagram Relay), so the router sees the relay, not the game server or the other players. Geo-Filter can only filter relays there, and only those on UDP 27031-27200, and blocking one can make your ping worse: leave it off or in Spectator mode, and use the game's own maximum matchmaking ping setting. In Line Monitor, the match server ping and city are the relay's.
 - IP geolocation is not perfect: cloud servers (Azure, AWS) are sometimes placed at the company's headquarters instead of the data center.
 - Geo-Filter and Line Monitor send the IP addresses of game servers and players to ip-api.com to find their location.
 
