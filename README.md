@@ -18,6 +18,11 @@ The pages switch language automatically: **Italian** if the router's interface i
 
 ## What's new
 
+**Geo-Filter 1.9.8 · Line Monitor 1.5.0 · Game Mode 1.0.18** (1 January 2027)
+
+- **Line Monitor, lag on the way to the game server**: when your Internet ping is fine but the ping to the match server rises, it now records a lag event with its own cause, *Route to game server*.
+- **Line Monitor, Valve relays**: in CS2 and Dota 2 the tile says *Valve relay*, because the ping and the city are the relay's and not the match server's.
+
 **Geo-Filter 1.9.8 · Line Monitor 1.4.9 · Game Mode 1.0.18** (31 December 2026)
 
 - **More security fixes** from the same AI security review.
