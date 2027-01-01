@@ -21,7 +21,7 @@
 #                    status | check | remount | on | auto | off
 # =====================================================================
 
-VERSION="1.0.18"
+VERSION="1.0.19"
 # GM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${GM_ADDON:-/jffs/addons/gamemode}"
 SCRIPT_PATH="$ADDON_DIR/gamemode.sh"
@@ -643,11 +643,27 @@ device_names_js() {
 	awk '$3 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { n = $4; gsub(/[^A-Za-z0-9._-]/, "", n); printf "%s[\"%s\",\"%s\"]", (c++ ? "," : ""), $3, n }' "$LEASES" 2>/dev/null
 }
 
+# --- durata di un controllo e carico del router, per la riga in fondo alla pagina ---
+# (blocco uguale in geofilter.sh, netmon.sh e gamemode.sh: se cambia uno, cambiano tutti)
+# CS: centesimi di secondo da /proc/uptime, senza altri processi. Solo il resto di
+# 1000000 s, perche' i conti della shell del router sono a 32 bit; "1xx - 100" evita
+# che 08 e 09 siano letti come numeri ottali
+now_cs() { _cu=0.00; read -r _cu _ 2>/dev/null < "$UPTIME"; CS=$((${_cu%.*} % 1000000 * 100 + 1${_cu#*.} - 100)); }
+# MS: quanto e' durato il controllo iniziato al centesimo $1; vuoto = nessun controllo
+sample_ms() { now_cs; MS=$(((CS - $1) * 10)); [ "$MS" -ge 0 ] || MS=0; }
+# parte comune di status.js
+foot_js() {
+	_ld=""; read -r _ld _ 2>/dev/null < /proc/loadavg
+	printf '"ms":%s,"load":"%s","every":%s,' "${MS:-null}" "$_ld" "$1"
+}
+
 write_status() {
 	_out="$WEB_DIR/status.js"
 	_w=""; for _x in $WARN; do _w="$_w${_w:+,}\"$_x\""; done
 	{
-		printf 'var gm_status={"ver":"%s","time":%s,"mode":"%s","active":%s,"since":%s,"why":"%s","lastgame":%s,"hold":%s,' \
+		printf 'var gm_status={'
+		foot_js 4   # un controllo ogni due giri da 2 s (vedi cycle)
+		printf '"ver":"%s","time":%s,"mode":"%s","active":%s,"since":%s,"why":"%s","lastgame":%s,"hold":%s,' \
 			"$VERSION" "$NOW" "$CFG_MODE" "$ACTIVE" "$ACT_SINCE" "$ACT_WHY" "$LAST_GAME" "$GM_HOLD"
 		printf '"hw":"%s","speed":{"down":%s,"up":%s,"src":"%s","est":{"down":%s,"up":%s}},"lim":{"down":%s,"up":%s},"pct":%s,"lomax":%s,"warn":[%s],' \
 			"$HW" "$DOWN_K" "$UP_K" "$SPEED_SRC" "$EST_D" "$EST_U" "$LIM_D" "$LIM_U" "$CFG_PCT" "$CFG_LOMAX" "$_w"
@@ -684,14 +700,18 @@ reconfigure() {
 	deactivate
 	load_config
 	check_warnings
-	LAST_TRY=0; WRITE_NOW=1
+	LAST_TRY=0; WRITE_NOW=1; MS=""
 	if [ "$CFG_MODE" = "off" ]; then fw_remove; else fw_apply; fi
 }
 
 cycle() {
 	tick_now
 	if [ "$CFG_MODE" != "off" ]; then
-		[ $((TICK % 2)) -eq 0 ] && scan_flows
+		if [ $((TICK % 2)) -eq 0 ]; then
+			now_cs; _s0="$CS"
+			scan_flows
+			sample_ms "$_s0"
+		fi
 		_want=""
 		[ "$CFG_MODE" = "always" ] && _want="always"
 		[ "$CFG_MODE" = "auto" ] && [ $((NOW - LAST_GAME)) -le "$GM_HOLD" ] && _want="game"

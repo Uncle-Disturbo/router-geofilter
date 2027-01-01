@@ -9,7 +9,7 @@
 #                  status | check | remount | clear
 # =====================================================================
 
-VERSION="1.5.0"
+VERSION="1.5.1"
 # NM_*: percorsi alternativi, usati solo dai test in locale
 ADDON_DIR="${NM_ADDON:-/jffs/addons/netmon}"
 SCRIPT_PATH="$ADDON_DIR/netmon.sh"
@@ -896,11 +896,27 @@ build_devices_js() {
 	JS_DEVICES="$(awk "$AWK_LEASE"'v4($3) { printf "%s[\"%s\",\"%s\"]", (n++ ? "," : ""), $3, lname($4) }' "$LEASES" 2>/dev/null)"
 }
 
+# --- durata di un controllo e carico del router, per la riga in fondo alla pagina ---
+# (blocco uguale in geofilter.sh, netmon.sh e gamemode.sh: se cambia uno, cambiano tutti)
+# CS: centesimi di secondo da /proc/uptime, senza altri processi. Solo il resto di
+# 1000000 s, perche' i conti della shell del router sono a 32 bit; "1xx - 100" evita
+# che 08 e 09 siano letti come numeri ottali
+now_cs() { _cu=0.00; read -r _cu _ 2>/dev/null < "$UPTIME"; CS=$((${_cu%.*} % 1000000 * 100 + 1${_cu#*.} - 100)); }
+# MS: quanto e' durato il controllo iniziato al centesimo $1; vuoto = nessun controllo
+sample_ms() { now_cs; MS=$(((CS - $1) * 10)); [ "$MS" -ge 0 ] || MS=0; }
+# parte comune di status.js
+foot_js() {
+	_ld=""; read -r _ld _ 2>/dev/null < /proc/loadavg
+	printf '"ms":%s,"load":"%s","every":%s,' "${MS:-null}" "$_ld" "$1"
+}
+
 write_status() {
 	_out="$WEB_DIR/status.js"
 	_ga=0; [ "$CFG_GW" = "auto" ] && _ga=1
 	{
-		printf 'var nm_status={"ver":"%s","time":%s,"enabled":%s,"gw":"%s","gwauto":%s,"target":"%s","dev":"%s",' \
+		printf 'var nm_status={'
+		foot_js "$CFG_IVL"
+		printf '"ver":"%s","time":%s,"enabled":%s,"gw":"%s","gwauto":%s,"target":"%s","dev":"%s",' \
 			"$VERSION" "$NOW" "${CFG_ENABLED:-0}" "$GW_IP" "$_ga" "$CFG_TARGET" "$CFG_DEV"
 		printf '"thr":%s,"sat":%s,"base":{"gw":%s,"inet":%s},"cap":{"down":%s,"up":%s,"auto":%s},' \
 			"$CFG_THR" "$SAT_PCT" "${BASE_GW:-0}" "${BASE_IN:-0}" "${CAP_D:-1000}" "${CAP_U:-1000}" "${CAP_AUTO:-1}"
@@ -1058,6 +1074,7 @@ do_pings() {
 
 cycle() {
 	NOW=$(date +%s)
+	now_cs; _s0="$CS"
 	do_pings
 	read_wan_bytes
 	wan_rates
@@ -1077,6 +1094,8 @@ cycle() {
 	fi
 	bloat_check
 	route_check
+	# durata del campione, attesa dei ping compresa: solo nei giri che li fanno
+	[ "$LAST_PING" = "$NOW" ] && sample_ms "$_s0"
 	if [ $((TICK % 30)) -eq 0 ]; then
 		update_baseline
 		build_devices_js       # nuovi dispositivi in rete: nomi entro 30 s
@@ -1154,7 +1173,7 @@ run_daemon() {
 		else
 			[ "$BLOAT" = "1" ] && end_event
 			finish_match
-			NOW=$(date +%s)
+			NOW=$(date +%s); MS=""
 			write_status
 			sleep 5
 		fi

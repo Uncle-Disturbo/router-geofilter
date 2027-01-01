@@ -18,6 +18,11 @@ The pages switch language automatically: **Italian** if the router's interface i
 
 ## What's new
 
+**Geo-Filter 1.9.9 · Line Monitor 1.5.1 · Game Mode 1.0.19** (1 January 2027)
+
+- **Footer on every page**, as in Arteria: version, what the add-on does and how often, how long the last sample took and the router load.
+- **Report for GitHub issues**: a button next to it (*Server report*, *Line report*, *Game report*) writes a plain-text summary you can copy and paste into an issue. It leaves out device names, IP and MAC addresses, server cities and your home position.
+
 **Geo-Filter 1.9.8 · Line Monitor 1.5.0 · Game Mode 1.0.18** (1 January 2027)
 
 - **Line Monitor, lag on the way to the game server**: when your Internet ping is fine but the ping to the match server rises, it now records a lag event with its own cause, *Route to game server*.

@@ -8,7 +8,7 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.9.8"
+VERSION="1.9.9"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).
@@ -32,6 +32,7 @@ HOSTS_DB="$TMP_DIR/hosts"
 ACTIVE="$TMP_DIR/active"
 WAN_GEO="$TMP_DIR/wan_geo"            # lat lon cc city della connessione Internet
 PID_FILE="$TMP_DIR/daemon.pid"
+UPTIME="/proc/uptime"
 RELOAD_FLAG="$TMP_DIR/reload"
 IPSET_NAME="GeoFilterBlock"
 WAIT_SET="GeoFilterWait"   # host che chiamano da fuori e aspettano un controllo (vedi fw_pair)
@@ -737,12 +738,28 @@ merge_hosts() {
 	: > "$TMP_DIR/decisions"
 }
 
+# --- durata di un controllo e carico del router, per la riga in fondo alla pagina ---
+# (blocco uguale in geofilter.sh, netmon.sh e gamemode.sh: se cambia uno, cambiano tutti)
+# CS: centesimi di secondo da /proc/uptime, senza altri processi. Solo il resto di
+# 1000000 s, perche' i conti della shell del router sono a 32 bit; "1xx - 100" evita
+# che 08 e 09 siano letti come numeri ottali
+now_cs() { _cu=0.00; read -r _cu _ 2>/dev/null < "$UPTIME"; CS=$((${_cu%.*} % 1000000 * 100 + 1${_cu#*.} - 100)); }
+# MS: quanto e' durato il controllo iniziato al centesimo $1; vuoto = nessun controllo
+sample_ms() { now_cs; MS=$(((CS - $1) * 10)); [ "$MS" -ge 0 ] || MS=0; }
+# parte comune di status.js
+foot_js() {
+	_ld=""; read -r _ld _ 2>/dev/null < /proc/loadavg
+	printf '"ms":%s,"load":"%s","every":%s,' "${MS:-null}" "$_ld" "$1"
+}
+
 write_status() {
 	_now=$(date +%s)
 	_out="$WEB_DIR/status.js"
 	mkdir -p "$WEB_DIR"
 	{
-		printf 'var gf_status={"ver":"%s","time":%s,"enabled":%s,"mode":"%s","blocked":%s,"wan":' \
+		printf 'var gf_status={'
+		foot_js "$LOOP_SECS"
+		printf '"ver":"%s","time":%s,"enabled":%s,"mode":"%s","blocked":%s,"wan":' \
 			"$VERSION" "$_now" "${CFG_ENABLED:-0}" "$CFG_MODE" "$(block_count)"
 		# posizione approssimativa della connessione Internet (per "Autolocalizza")
 		if [ -s "$WAN_GEO" ]; then
@@ -801,7 +818,11 @@ run_daemon() {
 			: > "$HOSTS_DB"
 		fi
 		if [ "$CFG_ENABLED" = "1" ] && [ -n "$CFG_DEVICES" ]; then
+			now_cs; _s0="$CS"
 			process_cycle
+			sample_ms "$_s0"
+		else
+			MS=""
 		fi
 		# posizione della connessione: subito, poi ogni ~6 ore (o finche' non riesce)
 		if [ ! -s "$WAN_GEO" ] && [ $((_tick % 30)) -eq 0 ] || [ $((_tick % 10800)) -eq 1 ]; then

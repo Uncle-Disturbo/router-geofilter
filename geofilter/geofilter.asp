@@ -240,8 +240,19 @@ textarea.gf-list { width: 98%; height: 46px; font-family: monospace; }
 .ax .gm-advice, .ax .nm-advice, .ax .gf-server-panel { background: var(--surface); border: 1px solid var(--line) !important; border-radius: 12px;
 	padding: 10px 14px; margin: 10px 0; color: var(--ink); line-height: 1.55; }
 .ax .gm-alert { border-color: var(--bad) !important; }
+/* Arteria's footer: what the add-on is doing, its report and GitHub */
+.ax .ax-foot { display: flex; justify-content: space-between; gap: 10px; margin: 14px 0 0 0; padding-top: 8px; border-top: 1px solid var(--line);
+	color: var(--muted); font-size: 11px; line-height: 15px; }
+.ax .ax-foot-r { display: flex; gap: 14px; flex: none; }
+.ax .ax-foot a, .ax .ax-link { border: 0; background: none; padding: 0; margin: 0; color: var(--muted); font: inherit; text-decoration: underline; cursor: pointer; }
+.ax .ax-foot a:hover, .ax .ax-link:hover { color: var(--ink-2); }
+.ax .ax-report { margin: 8px 0 0 0; padding: 10px 12px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.ax .ax-rep-head { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; color: var(--muted); font-size: 11px; }
+.ax .ax-rep-head > span { flex: 1 1 auto; font-size: 10.5px; line-height: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.ax .ax-report textarea { display: block; box-sizing: border-box; width: 100%; height: 240px; resize: vertical; white-space: pre; overflow: auto;
+	scrollbar-width: thin; scrollbar-color: var(--ctl) transparent; color: var(--ink-2) !important; font-size: 11px; line-height: 15px; }
 /* the credit line at the bottom of the page (Arteria's MIT License) */
-.ax .ax-credit { margin: 14px 0 2px 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; text-align: right; }
+.ax .ax-credit { margin: 6px 0 2px 0; color: var(--muted); font-size: 11px; text-align: right; }
 .ax .ax-credit a { color: var(--muted); text-decoration: underline; }
 .ax .ax-credit a:hover { color: var(--ink-2); }
 </style>
@@ -464,9 +475,34 @@ function render(st) {
 		: "<span class='gf-stat gf-off'>" + T("Daemon fermo da " + age + "s", "Daemon stopped for " + age + "s") + "</span>";
 	document.getElementById("gf_daemon").innerHTML = daemon + " &nbsp;<span class='gf-stat'>" + T("Host bloccati: ", "Blocked hosts: ") +
 		st.blocked + "</span> &nbsp;<span class='gf-stat'>v" + esc(st.ver) + "</span>";
+	axFoot(st, age < 30, typeof st.ms === "number" ? T("controlla le connessioni ogni " + st.every + " s, anche a pagina chiusa",
+			"checks connections every " + st.every + " s, even with this page closed")
+		: st.enabled ? T("nessun dispositivo scelto: non controlla le connessioni", "no device selected: not checking connections")
+			: T("disattivato: non controlla le connessioni", "disabled: not checking connections"));
 	renderDevices(st.devices || []);
 	devsHeight();
 	renderHosts(st);
+}
+
+/* report: how each server was judged. No distance, city or country: with the radius they would give the home away */
+var GF_REPORT_ROWS = 60;
+function gfReport() {
+	var s = lastStatus, n = {}, k = gs("game", "cod"), out;
+	if (!s) return ["No data from the daemon."];
+	var hosts = (s.hosts || []).slice().sort(function (a, b) { return a[9] - b[9]; });
+	hosts.forEach(function (h) { n[h[1]] = (n[h[1]] || 0) + 1; });
+	out = ["filter " + (s.enabled ? "on" : "off") + ", mode " + s.mode + ", game " + k + (k === "custom" ? " (UDP " + (gs("ports", "") || "none") + ")" : "") +
+			", radius " + gs("radius", "1500") + " km, also TCP " + (gs("tcp", "0") === "1" ? "yes" : "no"),
+		"Ping Assist " + gs("ping", "0") + " ms, Ping Limit " + gs("pinglimit", "0") + " ms, filtered devices " + splitList(gs("devices", "")).length +
+			", allow list " + splitList(gs("allow", "")).length + ", deny list " + splitList(gs("deny", "")).length,
+		"blocked now " + s.blocked + ", Internet connection located " + (s.wan ? "yes" : "no") + ", last sample " + axMs(s.ms) + ", router load " + (s.load || "-"),
+		"", "hosts in the last 10 minutes: " + hosts.length + (hosts.length ? " (" + Object.keys(n).sort().map(function (x) { return n[x] + " " + x; }).join(", ") + ")" : "")];
+	if (!hosts.length) return out;
+	out = out.concat(axTable([["decision", "type", "port", "located", "ping ms", "seen"]].concat(hosts.slice(0, GF_REPORT_ROWS).map(function (h) {
+		return [h[1], h[10], h[11], h[6] === null ? "no" : "yes", h[8], axAgo(h[9]) + " ago"];
+	}))));
+	if (hosts.length > GF_REPORT_ROWS) out.push("... and " + (hosts.length - GF_REPORT_ROWS) + " older");
+	return out.concat(["", "ping: ~ = last hop of the route that answers, - = not measured."]);
 }
 
 var GF_KINDS = { service: T("Servizi online", "Online services"), match: T("Server partita", "Match server"), server: "Server",
@@ -850,10 +886,86 @@ function axTheme() {
 	document.getElementById("ax_credit").innerHTML = it ? "Grafica basata su " + a + " di Iva Antonova &middot; licenza MIT" : "Look based on " + a + " by Iva Antonova &middot; MIT License";
 	return t;
 }
+
+/* Footer and report at the bottom of the page, as in Arteria. The same block is in geofilter.asp,
+   netmon.asp and gamemode.asp: change all three together. The report is always in English and holds no
+   names, addresses or home position, so it can be pasted into a GitHub issue. */
+var AX_REPO = "https://github.com/Uncle-Disturbo/router-geofilter";
+var AX_ROUTER = { model: "<% nvram_get("odmpid"); %>" || "<% nvram_get("productid"); %>", fw: "<% nvram_get("firmver"); %>".replace(/\./g, "") +
+	".<% nvram_get("buildno"); %>_<% nvram_get("extendno"); %>" };
+var axF = null;
+/* o: name, it (true = Italian), btn and title (the report's button and heading), report(): its lines */
+function axFootInit(o) {
+	axF = o;
+	o.head = o.name;
+	document.getElementById("ax_foot").innerHTML = "<div class='ax-foot'><span id='ax_foot_tx'>" + o.name + "</span><span class='ax-foot-r'>" +
+		"<button type='button' class='ax-link' id='ax_rep_btn' aria-controls='ax_report' aria-expanded='false'>" + o.btn + "</button>" +
+		"<a href='" + AX_REPO + "' target='_blank' rel='noopener noreferrer'>GitHub</a></span></div>" +
+		"<div class='ax-report' id='ax_report' role='region' aria-labelledby='ax_rep_title' style='display:none'><div class='ax-rep-head'>" +
+		"<span id='ax_rep_title'>" + o.title + "</span>" +
+		"<button type='button' class='ax-link' id='ax_rep_copy'>" + (o.it ? "Copia" : "Copy") + "</button>" +
+		"<button type='button' class='ax-link' id='ax_rep_close'>" + (o.it ? "Chiudi" : "Close") + "</button></div>" +
+		"<textarea id='ax_rep_tx' readonly spellcheck='false' aria-labelledby='ax_rep_title'></textarea></div>";
+	var rep = document.getElementById("ax_report"), tx = document.getElementById("ax_rep_tx"), btn = document.getElementById("ax_rep_btn"),
+		copy = document.getElementById("ax_rep_copy"), copyTx = copy.innerHTML;
+	function show(on) {
+		rep.style.display = on ? "" : "none";
+		btn.setAttribute("aria-expanded", on ? "true" : "false");
+		if (!on) { btn.focus(); return; }
+		copy.innerHTML = copyTx;
+		tx.value = [o.head + " \u00b7 " + (AX_ROUTER.model || "router") + " \u00b7 firmware " + AX_ROUTER.fw +
+			(o.time ? " \u00b7 data written " + axAgo(Date.now() / 1000 - o.time) + " ago" : "")].concat(o.report().map(axScrub)).join("\n");
+		tx.focus(); tx.setSelectionRange(0, 0); tx.scrollTop = tx.scrollLeft = 0;
+		if (rep.scrollIntoView) rep.scrollIntoView({ block: "nearest" });
+	}
+	btn.onclick = function () { show(rep.style.display === "none"); };
+	document.getElementById("ax_rep_close").onclick = function () { show(false); };
+	rep.onkeydown = function (e) { if (e.key === "Escape") { e.stopPropagation(); show(false); } };
+	/* the router's page is plain http: navigator.clipboard does not exist there */
+	copy.onclick = function () {
+		var ok = false;
+		tx.focus(); tx.select();
+		try { ok = document.execCommand("copy"); } catch (e) { /* the text stays selected: Ctrl+C */ }
+		copy.innerHTML = ok ? (o.it ? "Copiato" : "Copied") : (o.it ? "Premi Ctrl+C" : "Press Ctrl+C");
+	};
+}
+/* s: status.js; alive: the daemon is writing it; what: what the daemon does, in words */
+function axFoot(s, alive, what) {
+	var it = axF.it, t = axF.head = axF.name + " " + s.ver;
+	axF.time = s.time;
+	if (!alive) { t += " \u00b7 " + (it ? "daemon fermo" : "daemon not running"); axF.head += " \u00b7 daemon not running"; }
+	else if (s.every) {   /* not there yet: the page is new and the daemon still the old one (during an update) */
+		t += " \u00b7 " + what;
+		if (typeof s.ms === "number") t += " \u00b7 " + (it ? "ultimo campione " : "last sample ") + axMs(s.ms);
+		if (s.load) t += " \u00b7 " + (it ? "carico del router " : "router load ") + s.load;
+	}
+	document.getElementById("ax_foot_tx").textContent = t;
+}
+function axMs(v) { return typeof v !== "number" ? "-" : v > 0 ? v + " ms" : "< 10 ms"; }   /* /proc/uptime counts in 10 ms steps */
+/* IPv4 and IPv6 addresses and MACs, if one ever gets into a line (a failed iptables command, for example) */
+function axScrub(l) {
+	return l.replace(/\d{1,3}(\.\d{1,3}){3}(\/\d+(\.\d+){0,3})?/g, "[ip]").replace(/([0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi, "[mac]")
+		.replace(/[0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7}(\/\d+)?/gi, "[ip]");
+}
+/* rows of cells -> lines with aligned columns; the first row is the heading */
+function axTable(rows) {
+	var w = [];
+	function tx(c) { return c === null || c === undefined || c === "" ? "-" : String(c); }
+	rows.forEach(function (r) { r.forEach(function (c, i) { w[i] = Math.max(w[i] || 0, tx(c).length); }); });
+	return rows.map(function (r) {
+		return r.map(function (c, i) { c = tx(c); return i === r.length - 1 ? c : c + new Array(w[i] - c.length + 3).join(" "); }).join("");
+	});
+}
+function axAgo(s) { s = Math.max(0, Math.round(s)); return s < 120 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d"; }
+function axNum(v, d) { return typeof v === "number" ? v.toFixed(d) : "-"; }
+
 function initial() {
 	/* un errore nel menu Asus non deve bloccare il Geo-Filter */
 	try { if (typeof show_menu === "function") show_menu(); } catch (e) { if (window.console) console.error("show_menu:", e); }
 	axTheme();
+	axFootInit({ name: "Geo-Filter", it: !GF_EN, btn: T("Rapporto server", "Server report"), report: gfReport,
+		title: T("Rapporto server &middot; come &egrave; stato giudicato ogni server &middot; senza nomi, IP o posizione di casa",
+			"Server report &middot; how each server was judged &middot; no names, IPs or home position") });
 	translatePage();
 	loadConfig();
 	document.getElementById("gf_enable").checked = cfg.enabled;
@@ -1656,6 +1768,7 @@ oppure clicca sulla mappa.</div>
 <tbody id="gf_hosts_body"></tbody>
 </table>
 <div class="gf-note" style="margin-top:8px" data-en="Note: geolocation uses ip-api.com (free external service). Blocked hosts stay blocked for 1 hour (15 minutes if dropped for high ping), until &quot;Unblock all&quot; or until you disable the Geo-Filter.">Nota: la geolocalizzazione usa ip-api.com (servizio esterno gratuito). Gli host bloccati restano bloccati per 1 ora (15 minuti se scartati per ping alto), fino a "Sblocca tutti" o finché non disattivi il Geo-Filter.</div>
+<div id="ax_foot"></div>
 <div class="ax-credit" id="ax_credit"></div>
 </div>
 </td></tr></table>
