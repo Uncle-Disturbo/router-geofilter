@@ -1,4 +1,4 @@
-# Router add-ons for Asuswrt-Merlin
+# NetDuma-style gaming add-ons for Asuswrt-Merlin
 
 Three NetDuma-style gaming add-ons for ASUS routers running **Asuswrt-Merlin** (tested on the GT-AX11000 Pro, RT-AX88U Pro and GT-BE98, and Line Monitor also on the GT-AX6000: see [Compatibility](#compatibility)).
 Each add-on gets its own page in the router's web interface, under the **Traffic Analyzer** menu (under **Game** or **System Info** on routers, or in operation modes, that do not show it).
