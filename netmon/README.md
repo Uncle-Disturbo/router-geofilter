@@ -24,7 +24,8 @@ It tells you **when** ping rises, **by how much**, **why** and **who** in the ho
   ![Traceroute to the game server](../docs/screenshots/netmon-trace.png)
 - **Chart of the last 5 minutes**: the three ping lines and the bandwidth, lost packets
   (red marks) and the lag threshold. Click the legend to hide a line.
-- **Devices using the line now**: who is downloading or uploading and at what speed.
+- **Devices using the line now**: who is downloading or uploading and at what speed
+  (the top 3; scroll the table to see the others).
 - **Lag events**: every time the Internet ping goes above *baseline + threshold*, or gets no answer, for at least
   3 seconds. For each event you see the ping (baseline → peak), the duration, the bandwidth, the most
   active device at the worst moment, whether you were in a match, and the **cause**:
@@ -35,6 +36,8 @@ It tells you **when** ping rises, **by how much**, **why** and **who** in the ho
   | ISP network | Ping already rises at the ISP gateway while the line is not full: the ISP is congested. |
   | Beyond the ISP | The gateway is stable but the Internet is not: the problem is on the route to the servers. |
   | Route to game server | The Internet is fine, but the ping to the match server rises: the problem is on the route to that server, or on the server. The ping shown is the one to the server (or to its hop). |
+
+  The table shows the last 3 events; scroll it to see the others (up to 50).
 - **Diagnosis of the last 24 hours**: summary of the events with the most frequent cause and a suggestion.
 - **Matches**: start, duration, server (with city), average/min/max ping, jitter, lost packets and lag
   during the match. A match is saved if it lasts at least 1 minute. The table shows the last

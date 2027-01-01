@@ -43,7 +43,7 @@
 .nm-rng:hover { color: #fff; }
 .nm-rng.on { background: var(--ctl-on); border-color: var(--accent); color: #fff; }
 table.nm-t td, table.nm-t th { text-align: center; padding: 4px; }
-/* tabella partite: 10 righe visibili, le altre con la barra di scorrimento (altezza da renderMatches) */
+/* dispositivi, eventi e partite: poche righe visibili, le altre con la barra di scorrimento (altezza da fitRows) */
 .nm-scroll { position: relative; overflow-y: auto; }
 .nm-scroll thead th { position: sticky; top: 0; z-index: 1; background: #4D595D; }
 .nm-advice { background: #2b373b; border-left: 3px solid #00e1ff; border-radius: 4px; padding: 8px 10px; color: #FFF; margin: 8px 0; line-height: 1.5; }
@@ -155,6 +155,9 @@ table.nm-t td, table.nm-t th { text-align: center; padding: 4px; }
 .ax table.FormTable > tbody > tr > th { color: var(--ink-2) !important; font-weight: 600; text-align: left; vertical-align: top; padding-top: 12px !important; }
 .ax table.FormTable_table > tbody > tr:hover > td { background: rgba(255,255,255,.035) !important; }
 .ax .gm-scroll, .ax .nm-scroll { border-radius: 12px; }
+.ax .nm-scroll { scrollbar-width: thin; scrollbar-color: var(--ctl) transparent; }
+/* overflow: hidden on the table would keep its heading from staying at the top while scrolling */
+.ax .nm-scroll table.FormTable_table { overflow: visible; }
 .ax .gm-scroll thead th, .ax .nm-scroll thead th { background: var(--tile) !important; }
 .ax .gm-modes label, .ax .gm-prof, .ax .gf-devices label { color: var(--ink); }
 /* the firmware paints every span in a FormTable cell yellow on grey (form_style.css): not here */
@@ -827,48 +830,54 @@ function renderProfile() {
 /* ------------------------------------------------------------------
    Tabelle (eventi e partite arrivano dalla piu' vecchia: si invertono)
    ------------------------------------------------------------------ */
+/* righe visibili: l'altezza del riquadro arriva alla fine dell'ultima (non sono
+   tutte alte uguali), le altre si vedono scorrendo */
+var ROWS = {
+	nm_talk:    { max: 3, it: ["primi ", "gli altri "], en: "top " },
+	nm_events:  { max: 3, it: ["ultimi ", "gli altri "], en: "last " },
+	nm_matches: { max: 10, it: ["ultime ", "le altre "], en: "last " }
+};
+function fitRows(id) {
+	var o = ROWS[id], wrap = el(id + "_wrap"), rows = el(id).rows, n = rows.length;
+	el(id + "_n").innerHTML = n > o.max ? LT(o.it[0], o.en) + o.max + " &middot; " + LT("scorri per " + o.it[1], "scroll for ") + (n - o.max) + LT("", " more") : "";
+	if (n <= o.max) { wrap.style.maxHeight = ""; return; }
+	/* offsetTop conta dall'inizio della tabella (intestazione compresa) e non
+	   dipende dallo scorrimento: la posizione scelta dall'utente resta */
+	var r = rows[o.max - 1], h = r.offsetTop + r.offsetHeight;
+	if (h > 0) wrap.style.maxHeight = h + "px";
+}
+window.addEventListener("resize", function () { Object.keys(ROWS).forEach(function (id) { if (el(id + "_wrap")) fitRows(id); }); });
 function renderTalkers(s) {
 	var tb = el("nm_talk"), rows = s.talkers.filter(function (t) { return t[1] + t[2] >= 1000; });
-	if (!rows.length) { tb.innerHTML = "<tr><td colspan='4' class='nm-empty'>" + LT("Nessun dispositivo sta usando la linea in modo significativo", "No device is using the line significantly") + "</td></tr>"; return; }
+	if (!rows.length) { tb.innerHTML = "<tr><td colspan='4' class='nm-empty'>" + LT("Nessun dispositivo sta usando la linea in modo significativo", "No device is using the line significantly") + "</td></tr>"; fitRows("nm_talk"); return; }
 	var mx = rows[0][1] + rows[0][2];
 	tb.innerHTML = rows.map(function (t) {
 		var w = Math.max(2, Math.round((t[1] + t[2]) / mx * 160));
 		return "<tr><td style='text-align:left'>" + devName(t[0]) + (t[0] === s.dev ? " &#127918;" : "") + sub(t[0]) + "</td>" +
 			"<td>" + rate(t[1]) + "</td><td>" + rate(t[2]) + "</td><td style='text-align:left'><span class='nm-meter' style='width:" + w + "px'></span></td></tr>";
 	}).join("");
+	fitRows("nm_talk");
 }
 
 function causePill(c) { var x = NM_CAUSES[c] || { t: c, c: "#555" }; return "<span class='ax-chip'><i style='background:" + x.c + "'></i>" + x.t + "</span>"; }
 
 function renderEvents(s) {
 	var tb = el("nm_events");
-	if (!s.events.length) { tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessun evento di lag registrato", "No lag events recorded") + "</td></tr>"; return; }
-	tb.innerHTML = s.events.slice(-15).reverse().map(function (e) {
+	if (!s.events.length) { tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessun evento di lag registrato", "No lag events recorded") + "</td></tr>"; fitRows("nm_events"); return; }
+	tb.innerHTML = s.events.slice().reverse().map(function (e) {
 		return "<tr><td>" + dayhm(e[0]) + "</td><td>" + dur(e[1] - e[0]) + "</td><td>" + (e[2] ? e[3] + " &rarr; <b>" + e[2] + "</b> ms" : e[3] + " ms &rarr; <b>" + LT("perso", "lost") + "</b>") +
 			(e[8] === "srv" ? sub(LT("verso il server", "to the server")) : "") + "</td>" +
 			"<td>" + (e[5] ? e[5] + " &rarr; " + e[4] + " ms" : "&ndash;") + "</td><td>" + causePill(e[8]) + "</td>" +
 			"<td>" + mbps(e[6]) + " / " + mbps(e[7]) + "</td><td>" + (e[10] ? devName(e[10], e[11]) : "&ndash;") + "</td>" +
 			"<td>" + (e[9] ? "&#127918;" : "") + "</td></tr>";
 	}).join("");
+	fitRows("nm_events");
 }
 
-/* 10 partite visibili: l'altezza del riquadro arriva alla fine della decima riga
-   (le righe con la citta' sono piu' alte), le altre si vedono scorrendo */
-var MATCH_ROWS = 10;
-function fitMatches() {
-	var wrap = el("nm_matches_wrap"), rows = el("nm_matches").rows, n = rows.length;
-	el("nm_matches_n").innerHTML = n > MATCH_ROWS ? LT("ultime ", "last ") + MATCH_ROWS + LT(" &middot; scorri per le altre ", " &middot; scroll for ") + (n - MATCH_ROWS) + LT("", " more") : "";
-	if (n <= MATCH_ROWS) { wrap.style.maxHeight = ""; return; }
-	/* offsetTop conta dall'inizio della tabella (intestazione compresa) e non
-	   dipende dallo scorrimento: la posizione scelta dall'utente resta */
-	var r = rows[MATCH_ROWS - 1], h = r.offsetTop + r.offsetHeight;
-	if (h > 0) wrap.style.maxHeight = h + "px";
-}
-window.addEventListener("resize", function () { if (el("nm_matches_wrap")) fitMatches(); });
 function renderMatches(s) {
 	var tb = el("nm_matches");
-	if (!s.matches.length) { el("nm_matches_n").innerHTML = ""; tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessuna partita registrata (servono il dispositivo da gioco e almeno 1 minuto di partita)",
-		"No matches recorded (needs the gaming device and at least 1 minute of play)") + "</td></tr>"; return; }
+	if (!s.matches.length) { tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessuna partita registrata (servono il dispositivo da gioco e almeno 1 minuto di partita)",
+		"No matches recorded (needs the gaming device and at least 1 minute of play)") + "</td></tr>"; fitRows("nm_matches"); return; }
 	tb.innerHTML = s.matches.slice().reverse().map(function (m) {
 		return "<tr><td>" + dayhm(m[0]) + "</td><td>" + dur(m[1] - m[0]) + "</td><td>" + esc(m[2]) + (m[3] || m[12] ? sub([m[3], m[12] ? relayName() : ""].filter(Boolean).join(" · ")) : "") + "</td>" +
 			"<td>" + (m[4] !== null && m[11] ? "<b title='" + LT("Il server blocca il ping: valori misurati sull'ultimo salto del percorso che risponde (", "The server blocks ping: values measured on the last hop of the route that answers (") +
@@ -879,7 +888,7 @@ function renderMatches(s) {
 			"<td>" + f1(m[7], "ms") + "</td><td>" + f1(m[8], "%") + "</td>" +
 			"<td>" + (m[10] ? "<span style='color:var(--bad)'>" + m[10] + "</span>" : "0") + "</td></tr>";
 	}).join("");
-	fitMatches();
+	fitRows("nm_matches");
 }
 
 function renderAdvice(s) {
@@ -1238,17 +1247,21 @@ il router registra un <b>evento di lag</b>, ne indica la causa e il dispositivo 
 
 <div class="nm-advice" id="nm_advice" data-t="loading">Caricamento&hellip;</div>
 
-<div class="nm-h" data-t="h_talk">Dispositivi che usano la linea adesso</div>
+<div class="nm-h"><span data-t="h_talk">Dispositivi che usano la linea adesso</span> <span class="r" id="nm_talk_n"></span></div>
+<div id="nm_talk_wrap" class="nm-scroll">
 <table width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable_table nm-t">
-<tr><th style="text-align:left" data-t="dev">Dispositivo</th><th>Download</th><th>Upload</th><th style="text-align:left" data-t="traffic">Traffico</th></tr>
+<thead><tr><th style="text-align:left" data-t="dev">Dispositivo</th><th>Download</th><th>Upload</th><th style="text-align:left" data-t="traffic">Traffico</th></tr></thead>
 <tbody id="nm_talk"></tbody>
 </table>
+</div>
 
-<div class="nm-h" data-t="h_events">Eventi di lag</div>
+<div class="nm-h"><span data-t="h_events">Eventi di lag</span> <span class="r" id="nm_events_n"></span></div>
+<div id="nm_events_wrap" class="nm-scroll">
 <table width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable_table nm-t">
-<tr><th data-t="when">Quando</th><th data-t="duration">Durata</th><th>Ping Internet</th><th>Ping gateway</th><th data-t="cause">Causa</th><th data-t="bw">Banda max &darr;/&uarr; (Mbps)</th><th data-t="topdev">Dispositivo pi&ugrave; attivo</th><th data-t="match">Partita</th></tr>
+<thead><tr><th data-t="when">Quando</th><th data-t="duration">Durata</th><th>Ping Internet</th><th>Ping gateway</th><th data-t="cause">Causa</th><th data-t="bw">Banda max &darr;/&uarr; (Mbps)</th><th data-t="topdev">Dispositivo pi&ugrave; attivo</th><th data-t="match">Partita</th></tr></thead>
 <tbody id="nm_events"></tbody>
 </table>
+</div>
 
 <div class="nm-h"><span data-t="h_matches">Partite</span> <span class="r" id="nm_matches_n"></span></div>
 <div id="nm_matches_wrap" class="nm-scroll">
