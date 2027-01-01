@@ -156,8 +156,9 @@ table.nm-t td, table.nm-t th { text-align: center; padding: 4px; }
 .ax table.FormTable_table > tbody > tr:hover > td { background: rgba(255,255,255,.035) !important; }
 .ax .gm-scroll, .ax .nm-scroll { border-radius: 12px; }
 .ax .nm-scroll { scrollbar-width: thin; scrollbar-color: var(--ctl) transparent; }
-/* overflow: hidden on the table would keep its heading from staying at the top while scrolling */
-.ax .nm-scroll table.FormTable_table { overflow: visible; }
+/* overflow: hidden on the table would keep its heading from staying at the top while scrolling; the
+   firmware's margin-top: 10px would cut off the last visible row (fitRows counts from the table's top) */
+.ax .nm-scroll table.FormTable_table { overflow: visible; margin: 0 !important; }
 .ax .gm-scroll thead th, .ax .nm-scroll thead th { background: var(--tile) !important; }
 .ax .gm-modes label, .ax .gm-prof, .ax .gf-devices label { color: var(--ink); }
 /* the firmware paints every span in a FormTable cell yellow on grey (form_style.css): not here */
@@ -835,7 +836,7 @@ function renderProfile() {
 var ROWS = {
 	nm_talk:    { max: 3, it: ["primi ", "gli altri "], en: "top " },
 	nm_events:  { max: 3, it: ["ultimi ", "gli altri "], en: "last " },
-	nm_matches: { max: 10, it: ["ultime ", "le altre "], en: "last " }
+	nm_matches: { max: 5, it: ["ultime ", "le altre "], en: "last " }
 };
 function fitRows(id) {
 	var o = ROWS[id], wrap = el(id + "_wrap"), rows = el(id).rows, n = rows.length;
@@ -878,7 +879,7 @@ function renderMatches(s) {
 	var tb = el("nm_matches");
 	if (!s.matches.length) { tb.innerHTML = "<tr><td colspan='8' class='nm-empty'>" + LT("Nessuna partita registrata (servono il dispositivo da gioco e almeno 1 minuto di partita)",
 		"No matches recorded (needs the gaming device and at least 1 minute of play)") + "</td></tr>"; fitRows("nm_matches"); return; }
-	tb.innerHTML = s.matches.slice().reverse().map(function (m) {
+	tb.innerHTML = s.matches.slice(-20).reverse().map(function (m) {
 		return "<tr><td>" + dayhm(m[0]) + "</td><td>" + dur(m[1] - m[0]) + "</td><td>" + esc(m[2]) + (m[3] || m[12] ? sub([m[3], m[12] ? relayName() : ""].filter(Boolean).join(" · ")) : "") + "</td>" +
 			"<td>" + (m[4] !== null && m[11] ? "<b title='" + LT("Il server blocca il ping: valori misurati sull'ultimo salto del percorso che risponde (", "The server blocks ping: values measured on the last hop of the route that answers (") +
 				esc(m[11]) + ")'>~" + Math.round(m[4]) + " ms</b>" : m[4] === null ? "<span title='" + LT("Il server blocca il ping: la latenza verso di lui non si pu&ograve; misurare. Ping verso Internet durante la partita: ",

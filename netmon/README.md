@@ -41,7 +41,7 @@ It tells you **when** ping rises, **by how much**, **why** and **who** in the ho
 - **Diagnosis of the last 24 hours**: summary of the events with the most frequent cause and a suggestion.
 - **Matches**: start, duration, server (with city), average/min/max ping, jitter, lost packets and lag
   during the match. A match is saved if it lasts at least 1 minute. The table shows the last
-  10 matches; scroll it to see the others (up to 50).
+  5 matches; scroll it to see the last 20.
 - **1/6/24 hour history** per minute: average and max ping, gateway, match server, % lost, download.
 - **When the line is worst**: average ping per hour of the day over the last 7 or 30 days,
   with the best and worst hour to play.
