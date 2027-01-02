@@ -97,7 +97,7 @@ stays reachable on all other ports. The "Filter TCP too" option exists only
 in the "All games" profile.
 
 ## Installation
-See the step-by-step guide in the [main README](../README.md#installation-windows-terminal-step-by-step).
+See the step-by-step guide in the [main README](../README.md#quick-installation-recommended).
 Only `geofilter.sh` and `geofilter.asp` go on the router.
 
 ## Commands (via SSH)

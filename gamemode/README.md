@@ -44,7 +44,7 @@ Traffic that only arrives from the Internet never counts as a match: if the othe
 - If the firewall or the WAN restarts, the daemon puts rules and queues back within 30 s. If it cannot, it pauses and retries every minute.
 - If an iptables/ipset/tc command fails, the page shows a warning with the command; details are in the log.
 ## Installation
-See the step-by-step guide in the [main README](../README.md#installation-windows-terminal-step-by-step).
+See the step-by-step guide in the [main README](../README.md#quick-installation-recommended).
 The **Game Mode** page appears next to Geo-Filter (Traffic Analyzer menu). Reload the browser with Ctrl+F5.
 
 ## Commands (via SSH)

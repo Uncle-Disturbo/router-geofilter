@@ -88,7 +88,7 @@ point. SSH commands and log messages stay in Italian.
   per event or match; files are rewritten in full only when they exceed the limit by 10%.
 
 ## Installation
-See the step-by-step guide in the [main README](../README.md#installation-windows-terminal-step-by-step).
+See the step-by-step guide in the [main README](../README.md#quick-installation-recommended).
 After installing, set the **gaming device** (taken from Geo-Filter if it is configured) and,
 if you know it, the **line speed**, then click **Apply**.
 

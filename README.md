@@ -245,13 +245,82 @@ Not supported on any router:
 - **Dual WAN**: only the first WAN (`wan0`) is used.
 - **Game Mode with the router's QoS** (Adaptive or Traditional QoS, and add-ons built on it such as FlexQoS): QoS must be off.
 
-**Check your router before installing.** Every add-on has a `check` command that changes no settings and lists what it finds: model, firmware, kernel, the programs and kernel features it needs, hardware acceleration, QoS, IPv6 and dual WAN. Lines marked `NO` block the add-on, lines marked `!!` limit it. To run it, see [Step 5](#step-5-copy-the-add-ons-to-the-router).
+**Check your router before installing.** Every add-on has a `check` command that changes no settings and lists what it finds: model, firmware, kernel, the programs and kernel features it needs, hardware acceleration, QoS, IPv6 and dual WAN. Lines marked `NO` block the add-on, lines marked `!!` limit it. To run it, see point 3 of the [quick installation](#quick-installation-recommended).
 
 If you try the add-ons on a router that is not in the first table, please paste the `check` output, and whether the add-ons worked, in an [issue](https://github.com/Uncle-Disturbo/router-geofilter/issues). This is how the tables above get filled with real results.
 
 ---
 
+## Quick installation (recommended)
+
+The router downloads the add-ons by itself, so there are no files to copy. You only need an ASUS router with **Asuswrt-Merlin** (see [Compatibility](#compatibility)) and a PC on the same network.
+
+**1. Prepare the router.** In its web interface, open **Administration → System**, set **Enable JFFS custom scripts and configs** = **Yes** and **Enable SSH** = **LAN only**, then click **Apply**. For Game Mode only, also turn **QoS** off.
+
+**2. Connect to the router.** Open **Terminal** on your PC and type the command below. Replace `User` with the user name you use for the router's web page (it is case-sensitive), and the address if yours is different:
+
+```
+ssh User@192.168.50.1
+```
+
+If it asks whether you trust the router, type `yes`. Then type the router password: it does not appear as you type it. When the line starts with something like `User@GT-AX11000_Pro:/tmp/home/root#`, you are on the router.
+
+**3. Download and check.** Copy the whole block, paste it in the same window and press Enter. It downloads the files and checks your router, without changing any settings:
+
+```sh
+for a in geofilter netmon gamemode; do
+  mkdir -p /jffs/addons/$a && cd /jffs/addons/$a
+  for f in $a.sh $a.asp; do
+    curl -fsSLO https://raw.githubusercontent.com/Uncle-Disturbo/router-geofilter/main/$a/$f || echo "DOWNLOAD FAILED: $f"
+  done
+  sh $a.sh check
+done
+```
+
+Each add-on ends with **Result: compatible**, **compatible, warnings** or **NOT compatible**. Do not install an add-on that is not compatible, or if you see `DOWNLOAD FAILED`.
+
+**4. Install.** Run these one at a time, in this order. Skip the add-ons you don't want:
+
+```sh
+sh /jffs/addons/geofilter/geofilter.sh install
+```
+
+```sh
+sh /jffs/addons/netmon/netmon.sh install
+```
+
+```sh
+sh /jffs/addons/gamemode/gamemode.sh install
+```
+
+The last message is in Italian: *installato* means installed.
+
+**5. Open the pages** and set them up as in [Step 7](#step-7-open-the-pages).
+
+**To update later**, connect as in point 2 and paste this block. It updates only the add-ons you installed and keeps your settings:
+
+```sh
+for a in geofilter netmon gamemode; do
+  grep -qs "/$a/$a.sh" /jffs/scripts/services-start || continue
+  cd /tmp && rm -f $a.sh $a.asp
+  for f in $a.sh $a.asp; do
+    curl -fsSLO https://raw.githubusercontent.com/Uncle-Disturbo/router-geofilter/main/$a/$f
+  done
+  if [ -s $a.sh ] && [ -s $a.asp ]; then
+    sh /jffs/addons/$a/$a.sh stop
+    mv -f $a.sh $a.asp /jffs/addons/$a/
+    sh /jffs/addons/$a/$a.sh install
+  else
+    echo "DOWNLOAD FAILED: $a not updated"
+  fi
+done
+```
+
+---
+
 ## Installation (Windows Terminal, step by step)
+
+This is the other way: download the add-ons to a Windows PC and copy them to the router. If you used the quick installation, you can skip to [Step 7](#step-7-open-the-pages).
 
 You need:
 
@@ -390,6 +459,8 @@ powershell -ExecutionPolicy Bypass -File .\aggiorna-addon.ps1 -Router User@192.1
 It copies the files, stops the add-ons, reinstalls them and starts them again. Your settings are kept. Replace `User@192.168.50.1` with your router's user name and address, as in Step 4.
 
 ### Uninstalling
+
+Already connected to the router with `ssh`? Here and in the commands below, run only the part inside the quotes.
 
 ```powershell
 ssh $router "sh /jffs/addons/gamemode/gamemode.sh uninstall; sh /jffs/addons/netmon/netmon.sh uninstall; sh /jffs/addons/geofilter/geofilter.sh uninstall"
