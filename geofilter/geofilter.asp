@@ -474,7 +474,10 @@ function render(st) {
 	var daemon = (age < 30) ? "<span class='gf-stat gf-on'>" + T("Daemon attivo", "Daemon running") + "</span>"
 		: "<span class='gf-stat gf-off'>" + T("Daemon fermo da " + age + "s", "Daemon stopped for " + age + "s") + "</span>";
 	document.getElementById("gf_daemon").innerHTML = daemon + " &nbsp;<span class='gf-stat'>" + T("Host bloccati: ", "Blocked hosts: ") +
-		st.blocked + "</span> &nbsp;<span class='gf-stat'>v" + esc(st.ver) + "</span>";
+		st.blocked + "</span> &nbsp;<span class='gf-stat'>v" + esc(st.ver) + "</span>" +
+		/* avvio di Call of Duty: il daemon sospende i blocchi, altrimenti il gioco non entra */
+		(st.grace > 0 && st.enabled ? " &nbsp;<span class='gf-stat gf-spec'>" + T("Avvio del gioco: blocchi in pausa ancora " + st.grace + " s",
+			"Game starting: blocking paused for " + st.grace + " s") + "</span>" : "");
 	axFoot(st, age < 30, typeof st.ms === "number" ? T("controlla le connessioni ogni " + st.every + " s, anche a pagina chiusa",
 			"checks connections every " + st.every + " s, even with this page closed")
 		: st.enabled ? T("nessun dispositivo scelto: non controlla le connessioni", "no device selected: not checking connections")

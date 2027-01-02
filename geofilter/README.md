@@ -21,6 +21,7 @@ It limits online matches to servers and players within a radius of your home.
     that happen to use a local port in that range are not touched.
   - *All games*: all UDP traffic of the device, as in the first version.
   - With every profile, the Activision/Demonware online services (185.34.106.0/23) are never blocked.
+  - When Call of Duty signs in, blocking pauses for 90 seconds and the temporary blocks are removed: at startup the game probes dozens of data centers and would otherwise hang on the loading screen ("Waiting for inventory"). IPs in your Deny list stay blocked. You can leave the filter on when you start the game.
   - *Custom*: enter the game's UDP ports yourself (e.g. `3074-3079,9000`, max 15).
 - **Interactive map** in the router's web interface. Drag the house to move the center,
   drag the dot on the edge (or the slider) to change the radius, or search for a city.

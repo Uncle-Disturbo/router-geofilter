@@ -8,7 +8,7 @@
 #                     status | check | flush
 # =====================================================================
 
-VERSION="1.9.9"
+VERSION="1.9.10"
 # Formato dei file di cache qui sotto (geo_cache ... decisions): va aumentato SOLO
 # quando cambia il formato di uno di questi file. A ogni cambio il daemon li
 # cancella e li ricostruisce (nuove richieste a ip-api).
@@ -41,6 +41,7 @@ CHAIN="GEOFILTER"
 BLOCK_TIMEOUT=3600      # secondi di blocco per un host fuori raggio
 PINGLIMIT_TIMEOUT=900   # secondi di blocco per un server con ping sopra il Ping Limit
 LAT_TTL=$PINGLIMIT_TIMEOUT  # una misura di latenza vale quanto il blocco che puo' causare
+LOGIN_GRACE=90          # secondi senza blocchi dopo un nuovo accesso a Call of Duty (vedi login_check)
 LOOP_SECS=2             # intervallo di controllo connessioni
 LOOKUP_MIN_INTERVAL=5   # ip-api.com: max 15 richieste batch al minuto
 HOST_TTL=600            # per quanto tempo un host resta visibile sulla mappa
@@ -217,6 +218,11 @@ fw_apply() {
 	done
 	[ "$_fail" = "1" ] && log "ERRORE: regole di blocco non applicate (porte: ${CFG_PORTS:-} ${CFG_RPORTS:-}). Il filtro NON blocca."
 	[ "$_wfail" = "1" ] && log "Lista d'attesa non disponibile: chi chiama da fuori passa finche' non e' controllato"
+	deny_apply
+}
+
+# Mette nella lista dei blocchi, senza scadenza, gli IP negati dall'utente
+deny_apply() {
 	for ip in $CFG_DENY; do
 		ipset add "$IPSET_NAME" "$ip" timeout 0 -exist 2>/dev/null
 	done
@@ -285,8 +291,8 @@ collect_active() {
 	[ -n "$CFG_DEVICES" ] && [ "$GAME_OK" = "1" ] || return 0
 	_wan="$(nvram get wan0_ipaddr)"
 	touch "$TMP_DIR/since"
-	: > "$TMP_DIR/since.new"
-	awk -v now="$(date +%s)" -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
+	: > "$TMP_DIR/since.new"; : > "$TMP_DIR/login.new"
+	awk -v login="$TMP_DIR/login.new" -v now="$(date +%s)" -v devs=" $CFG_DEVICES " -v wan="$_wan" -v tcp="$CFG_TCP" -v ports="$CFG_PORTS" -v rports="$CFG_RPORTS" -v svc="$SERVICE_NETS" -v excl="$MATCH_EXCLUDE" '
 	BEGIN {
 		np = ranges(ports, lo, hi); nr = ranges(rports, rlo, rhi); ne = ranges(excl, elo, ehi)
 		all = (np == 0 && nr == 0)
@@ -338,6 +344,9 @@ collect_active() {
 	FILENAME == ARGV[1] { first[$1 " " $2] = $3; next }
 	$1=="ipv4" {
 		p=$3
+		# accesso al gioco: TCP 3074 verso i servizi online (serve a login_check)
+		if (p == "tcp" && $6 == "ESTABLISHED" && $10 == "dport=3074" && index(devs, " " substr($7, 5) " ") && service(substr($8, 5)))
+			print substr($7, 5), substr($9, 7) > login
 		if (p!="udp" && !(p=="tcp" && tcp=="1")) next
 		if (!hasdev()) next
 		# tupla originale (s1 d1 sp1 dp1) e sorgente della risposta (s2)
@@ -414,10 +423,10 @@ MATCH_MAX_RATE=150000
 MATCH_EXCLUDE="1194,1701,3478:3481,4500,5349,8801:8810,19302:19309,51820"
 mark_match_server() {
 	touch "$TMP_DIR/bytes_prev"
-	# con impostazioni appena cambiate process_cycle non blocca (RELOAD_FLAG):
-	# allora nemmeno qui un server "pinglimit" va escluso dalla partita
-	_blk="$CFG_FILTER"
-	[ -f "$RELOAD_FLAG" ] && _blk=0
+	# quando process_cycle non blocca, nemmeno qui un server "pinglimit" va
+	# escluso dalla partita
+	_blk=0
+	can_block && _blk=1
 	_need="$(awk -v now="$_now" -v minrate="$MATCH_MIN_RATE" -v maxrate="$MATCH_MAX_RATE" -v game="$CFG_GAME" \
 		-v filter="$_blk" -v dec="$TMP_DIR/decisions.new" -v prev="$TMP_DIR/bytes_prev.new" '
 	function cand(k) { return k == "server" || k == "host" || (k == "peer" && game == "custom") }
@@ -607,17 +616,53 @@ ping_hosts() {
 	return 0
 }
 
+# Avvio di Call of Duty: subito dopo l'accesso ai servizi online il gioco sonda
+# decine di data center e resta fermo ("In attesa dell'inventario") finche' non
+# rispondono; a gioco avviato invece tollera i blocchi. A ogni nuovo accesso si
+# tolgono i blocchi temporanei e per LOGIN_GRACE secondi non se ne aggiungono.
+# Un accesso e' nuovo se la coppia "dispositivo porta" non c'era al giro prima.
+# Non contano: il primo giro (avvio del daemon o Applica: il gioco puo' essere gia'
+# aperto) e una riconnessione durante una partita.
+login_check() {
+	_now=$(date +%s)
+	if [ "$GRACE_UNTIL" -gt 0 ] && { [ "$_now" -ge "$GRACE_UNTIL" ] || [ $((GRACE_UNTIL - _now)) -gt "$LOGIN_GRACE" ]; }; then
+		GRACE_UNTIL=0
+		[ "$CFG_FILTER" = "1" ] && log "Avvio del gioco finito: il filtro riprende a bloccare"
+	fi
+	[ -f "$TMP_DIR/login.new" ] || return 0
+	touch "$TMP_DIR/login"
+	_dev=""
+	[ "$LOGIN_SEED" = "0" ] && _dev="$(awk -v now="$_now" '
+		FILENAME == ARGV[1] { old[$1 " " $2] = 1; next }
+		FILENAME == ARGV[2] { if ($11 == "match" && now - $10 < 15) busy[$4] = 1; next }
+		!(($1 " " $2) in old) && !($1 in busy) { print $1; exit }
+	' "$TMP_DIR/login" "$HOSTS_DB" "$TMP_DIR/login.new")"
+	mv -f "$TMP_DIR/login.new" "$TMP_DIR/login"
+	LOGIN_SEED=0
+	[ -n "$_dev" ] && [ "$CFG_FILTER" = "1" ] || return 0
+	GRACE_UNTIL=$((_now + LOGIN_GRACE))
+	log "Avvio del gioco su $_dev: sbloccati $(temp_block_count) host, nessun nuovo blocco per $LOGIN_GRACE secondi"
+	ipset flush "$IPSET_NAME" 2>/dev/null
+	ipset flush "$WAIT_SET" 2>/dev/null
+	deny_apply
+}
+
+# In questo momento il filtro deve bloccare? No con impostazioni appena cambiate
+# (il prossimo giro ricarica la configurazione) e durante l'avvio del gioco
+can_block() {
+	[ "$CFG_FILTER" = "1" ] && [ ! -f "$RELOAD_FLAG" ] && [ "$GRACE_UNTIL" = "0" ]
+}
+
 process_cycle() {
 	collect_active
+	login_check
 	[ -s "$ACTIVE" ] || return 0
 	geo_lookup
 	_now=$(date +%s)
 	evaluate > "$TMP_DIR/eval"
 	[ "$CFG_PING" -gt 0 ] 2>/dev/null && ping_hosts
-	# niente nuovi blocchi con impostazioni appena cambiate (es. filtro
-	# disattivato): il prossimo giro ricarica la configurazione
-	_blk="$CFG_FILTER"
-	[ -f "$RELOAD_FLAG" ] && _blk=0
+	_blk=0
+	can_block && _blk=1
 	: > "$TMP_DIR/set.block"; : > "$TMP_DIR/set.wait"; touch "$TMP_DIR/wait0"
 	if [ "$_blk" = "1" ]; then
 		ipset list "$IPSET_NAME" > "$TMP_DIR/set.block" 2>/dev/null
@@ -759,8 +804,9 @@ write_status() {
 	{
 		printf 'var gf_status={'
 		foot_js "$LOOP_SECS"
-		printf '"ver":"%s","time":%s,"enabled":%s,"mode":"%s","blocked":%s,"wan":' \
-			"$VERSION" "$_now" "${CFG_ENABLED:-0}" "$CFG_MODE" "$(block_count)"
+		printf '"ver":"%s","time":%s,"enabled":%s,"mode":"%s","blocked":%s,"grace":%s,"wan":' \
+			"$VERSION" "$_now" "${CFG_ENABLED:-0}" "$CFG_MODE" "$(block_count)" \
+			"$([ "${GRACE_UNTIL:-0}" -gt "$_now" ] && echo $((GRACE_UNTIL - _now)) || echo 0)"
 		# posizione approssimativa della connessione Internet (per "Autolocalizza")
 		if [ -s "$WAN_GEO" ]; then
 			awk '{ printf "{\"lat\":%s,\"lon\":%s,\"cc\":\"%s\",\"city\":\"%s\"}", $1, $2, $3, $4 }' "$WAN_GEO"
@@ -806,6 +852,7 @@ run_daemon() {
 	trap '[ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"; exit 0' TERM INT
 	load_config
 	LAST_LOOKUP=0; SET_ERR=0
+	LOGIN_SEED=1; GRACE_UNTIL=0   # vedi login_check
 	_tick=0
 	log "Daemon avviato (v$VERSION)"
 	while true; do
@@ -816,6 +863,7 @@ run_daemon() {
 			# vecchia: li svuota il daemon stesso, cosi' merge_hosts non puo' riportarli
 			: > "$TMP_DIR/decisions"
 			: > "$HOSTS_DB"
+			LOGIN_SEED=1
 		fi
 		if [ "$CFG_ENABLED" = "1" ] && [ -n "$CFG_DEVICES" ]; then
 			now_cs; _s0="$CS"

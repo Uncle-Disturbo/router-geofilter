@@ -18,6 +18,10 @@ The pages switch language automatically: **Italian** if the router's interface i
 
 ## What's new
 
+**Geo-Filter 1.9.10 · Line Monitor 1.5.3 · Game Mode 1.0.19** (2 January 2027)
+
+- **Geo-Filter, Call of Duty starts with the filter on**: the game no longer hangs on the loading screen ("Waiting for inventory"). When it signs in, the filter removes the temporary blocks and pauses for 90 seconds, then starts blocking again by itself; the page shows the countdown. Wait for it to end before you look for a match. IPs in your Deny list stay blocked.
+
 **Geo-Filter 1.9.9 · Line Monitor 1.5.3 · Game Mode 1.0.19** (1 January 2027)
 
 - **Line Monitor, matches**: the table shows the last 5 matches, and a scroll bar on the side goes back to the last 20. The last visible row of the tables is no longer cut off.
