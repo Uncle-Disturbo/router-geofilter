@@ -1,7 +1,7 @@
 # Game Mode (Asuswrt-Merlin)
 
 Gives game traffic priority over the other connections, like NetDuma's *Traffic Prioritisation*.
-Tested on the GT-AX11000 Pro with Asuswrt-Merlin 3006.102.x. Also tested by users on the RT-AX88U Pro and the GT-BE98 (REAPER firmware). On other routers run `gamemode.sh check` first: see [Compatibility](../README.md#compatibility).
+Tested on the GT-AX11000 Pro with Asuswrt-Merlin 3006.102.x. Also tested by users on the RT-AX88U Pro, the RT-AX86U and the GT-BE98 (REAPER firmware). On other routers run `gamemode.sh check` first: see [Compatibility](../README.md#compatibility).
 
 ![Game Mode](../docs/screenshots/gamemode-top.png)
 

@@ -1,6 +1,6 @@
 # NetDuma-style gaming add-ons for Asuswrt-Merlin
 
-Three NetDuma-style gaming add-ons for ASUS routers running **Asuswrt-Merlin** (tested on the GT-AX11000 Pro, RT-AX88U Pro and GT-BE98, and Line Monitor also on the GT-AX6000: see [Compatibility](#compatibility)).
+Three NetDuma-style gaming add-ons for ASUS routers running **Asuswrt-Merlin** (tested on the GT-AX11000 Pro, RT-AX88U Pro, RT-AX86U and GT-BE98, and Line Monitor also on the GT-AX6000 and GT-BE19000AI: see [Compatibility](#compatibility)).
 Each add-on gets its own page in the router's web interface, under the **Traffic Analyzer** menu (under **Game** or **System Info** on routers, or in operation modes, that do not show it).
 
 | Add-on | What it does |
@@ -215,18 +215,23 @@ The add-ons have been tested on these routers:
 | ASUS GT-AX11000 Pro | Asuswrt-Merlin 3006.102.9 and 3006.102.10 | the author |
 | ASUS RT-AX88U Pro | not reported | **Murley5175** on SNBForums |
 | ASUS GT-BE98 | REAPER 3006.102.10_Reaper_v4.5.0_BETA | **androidh60** on SNBForums |
+| ASUS RT-AX86U | Asuswrt-Merlin 3004.388.13_4 (BreakingDad); not reported (darkarcheangel) | **darkarcheangel** and **BreakingDad** on SNBForums |
 | ASUS GT-AX6000 (Line Monitor only) | 3006.102.10 | **Brl** on SNBForums |
+| ASUS GT-BE19000AI (Line Monitor only) | Asuswrt-Merlin 3006.102.10 | **dsring** on SNBForums |
 
 On the GT-BE98, `check` reported all three add-ons as compatible (Geo-Filter 1.9.3, Line Monitor 1.4.5, Game Mode 1.0.12). The only warning was IPv6, which the add-ons do not handle on any router. REAPER shows the pages in its own **Add-ons** menu.
 
-On the GT-AX6000, Line Monitor was reported to run smoothly. Geo-Filter and Game Mode have not been reported on that router yet.
+On the RT-AX86U, all three add-ons were reported to work. It is the first report on the Asuswrt-Merlin 388 firmware.
+
+On the GT-AX6000 and the GT-BE19000AI, Line Monitor was reported to work without issues. Geo-Filter and Game Mode have not been reported on those routers yet.
 
 They are plain shell scripts with no compiled programs, and they read the network interfaces from the router settings, so they should also run on other ASUS routers with Asuswrt-Merlin. How well depends on the add-on:
 
 | | Line Monitor | Geo-Filter | Game Mode |
 |---|---|---|---|
 | Asuswrt-Merlin 3006 (tested) | ✅ | ✅ | ✅ |
-| Asuswrt-Merlin 388 / 386 on Broadcom HND routers (most RT-AX and GT-AX models) | should work | should work | should work |
+| Asuswrt-Merlin 388 (tested on the RT-AX86U) | ✅ | ✅ | ✅ |
+| Asuswrt-Merlin 386 on Broadcom HND routers (most RT-AX and GT-AX models) | should work | should work | should work |
 | Older routers without HND (RT-AC68U, RT-AC88U, RT-AC5300…) | should work | probably works | ⚠️ cannot turn off hardware acceleration (CTF): turn off **NAT Acceleration** yourself |
 | Stock ASUS firmware, Asuswrt-Merlin before 384.15, non-ASUS routers | ❌ | ❌ | ❌ |
 
@@ -417,7 +422,8 @@ The second command also deletes the Line Monitor history.
 ## Credits
 
 Thanks to the SNBForums members who tested the add-ons on their routers:
-**Murley5175** (RT-AX88U Pro), **androidh60** (GT-BE98 with REAPER firmware) and **Brl** (GT-AX6000, Line Monitor).
+**Murley5175** (RT-AX88U Pro), **androidh60** (GT-BE98 with REAPER firmware), **darkarcheangel** and **BreakingDad** (RT-AX86U),
+**Brl** (GT-AX6000, Line Monitor) and **dsring** (GT-BE19000AI, Line Monitor).
 
 The look of the three pages (colours, sizes, cards, buttons and fields) comes from
 [Arteria](https://github.com/IfSugar/arteria) by Iva Antonova, a live traffic map for Asuswrt-Merlin,
